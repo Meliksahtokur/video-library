@@ -337,3 +337,4 @@ güvenli, durdurulabilir ve günler içinde tamamlanabilen batch anlamına gelir
 - [Güvenlik ve gizlilik](docs/security-and-privacy.md)
 - [Portfolio kalite standardı](docs/portfolio-quality.md)
 - [Yol haritası](docs/roadmap.md)
+- [Muadil proje araştırmaları](muadil-proje-araştırmaları/)

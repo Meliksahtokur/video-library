@@ -1,5 +1,10 @@
 # Açık Kaynak Proje İncelemesi
 
+> Durum: **Tarihsel ilk tarama.** Daha geniş ve kaynak-kod temelli güncel
+> inceleme [muadil-proje-araştırmaları](../muadil-proje-araştırmaları/) altında
+> kanoniktir. Bu dosyadaki provider sırası veya BiliSum/mcptube davranışı karar
+> kanıtı olarak kullanılmamalıdır.
+
 - Tarih: 2026-07-16
 - Araştırmacı: Goose `deepseek-v4-flash`, Codex doğrulama/review
 - Çalışma alanı: `/tmp/video-library-oss-research-20260716`
@@ -31,12 +36,12 @@ henüz mimari karar değildir. `youtube-transcript-api`nin hafifliği ile
 |---|---|---|---|
 | `yt-dlp/yt-dlp` | `aefce1eea4d0b6bab1ec2bd3beff09bff91a39c8` | Unlicense | playlist/subtitle-only adapter adayı |
 | `jdepoix/youtube-transcript-api` | `72d79711ec4db95262660029b4d63298b0820502` | MIT | hafif transcript adapter adayı |
-| `0xchamin/mcptube` | `e619bc1c0ab425ecb7b214819b9f434fdf4809a3` | lisans bulunamadı | ingestion ve tek-geçişli enrichment deseni |
-| `lycohana/BiliSum` | `73eebcb6f26efe434c83c4c9dfa1bb175b791c7f` | MIT | subtitle-first ve ASR fallback deseni |
+| `0xchamin/mcptube` | `e619bc1c0ab425ecb7b214819b9f434fdf4809a3` | metadata MIT, dosya eksik | ingestion ve tek-geçişli enrichment deseni |
+| `lycohana/BiliSum` | `73eebcb6f26efe434c83c4c9dfa1bb175b791c7f` | MIT | YouTube audio/ASR exception-path deseni |
 | `Simbastack-hq/framedex` | `9afc678753f330d0dcf0901f2676fa78920b2552` | MIT | gelecekteki local-video/vision referansı |
 
-Lisansı bulunmayan projeden kod kopyalanmamalı; yalnız genel mimari fikirleri
-inceleme referansı olarak kullanılmalıdır.
+Lisans dosyası bulunmayan veya lisans metadata'sı çelişkili projeden durum
+doğrulanmadan kod kopyalanmamalıdır.
 
 ## Doğrulanmış kaynak bulguları
 
@@ -76,13 +81,14 @@ taksonomisine kayıpsız çevirmek.
 - SQLite/FTS5 ve ayrıca Chroma katmanı bulunur.
 
 Ödünç alınacak fikir: tek structured LLM çağrısı ve timestamp kanıtları.
-Doğrudan alınmayacaklar: lisanssız kod, SQLite idempotency'nin çok-worker
+Doğrudan alınmayacaklar: lisans dosyası doğrulanmamış kod, SQLite idempotency'nin çok-worker
 garantisi olarak kabulü ve ilk günden wiki/vector karmaşıklığı.
 
 ### `BiliSum`
 
-- `packages/core/src/video_sum_core/pipeline/real.py` subtitle-first akış,
-  yt-dlp probe, ASR fallback, retry ve uzun ses için chunk yaklaşımı içerir.
+- `packages/core/src/video_sum_core/pipeline/real.py` yalnız Bilibili için
+  subtitle-first davranır; YouTube URL'sinde audio indirip ASR çalıştırır.
+- yt-dlp probe, ASR retry ve uzun ses için chunk yaklaşımı içerir.
 - Local Whisper/FunASR ve API tabanlı provider'ları tek pipeline altında toplar.
 - Knowledge service Chroma ile özet/chapter/note parçaları indeksler.
 

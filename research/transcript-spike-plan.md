@@ -65,6 +65,9 @@ Her `(run_id, video_id, provider)` satırı:
 - normalize transcript hash ve karakter sayısı;
 - video/audio dosyası yaratılıp yaratılmadığı;
 - provider-specific metadata'nın bounded özeti.
+- attempted provider listesi ve source metrics;
+- video süresine göre olası transcript truncation işareti;
+- cache status: `hit | miss | negative_hit | fallback`.
 
 Transcript metni varsayılan sonuç raporuna yazılmaz. Karşılaştırma hash,
 segment metrikleri ve en fazla kısa redacted fixture örnekleriyle yapılır.
@@ -83,6 +86,16 @@ Bu eşikler sonuç görülmeden önce onaylanmalıdır:
 - İki retry sonrasında sınıflandırılamayan/geçici hata tüm denemelerin `%10`unu
   aşmaz.
 - Hiçbir testte video/audio medya dosyası oluşmaz.
+
+Ek contract vakaları:
+
+- manual/auto aynı dilde track ranking;
+- rolling VTT overlap dedup;
+- `exp=xpe`/PO-token hata sınıfı;
+- SPA/browser page identity değişimi;
+- positive/negative cache TTL;
+- problemli en az 5 videoda browser panel capture ile direct adapter
+  hash/segment karşılaştırması.
 
 Eşik kaçırılırsa sonuç "biraz daha retry/proxy ekle" diye otomatik
 iyileştirilmez; kapsam official/manual-only veya allowlistli hibrite daraltılır.

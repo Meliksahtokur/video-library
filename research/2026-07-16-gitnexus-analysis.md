@@ -1,5 +1,9 @@
 # GitNexus Yapısal Analizi
 
+> Durum: **İlk beş reponun tarihsel analizi.** Dokuz repo ile yenilenen karar ve
+> source inspection raporları
+> [muadil-proje-araştırmaları](../muadil-proje-araştırmaları/) altındadır.
+
 - Tarih: 2026-07-16
 - Araç: GitNexus `1.6.9`
 - Araştırmacı: Goose `deepseek-v4-flash`, Codex review

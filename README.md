@@ -45,6 +45,7 @@ YouTube videolarında altyazı edinme yöntemlerini ölçen transcript spike'ıd
 - [is-motoru desen envanteri](docs/is-motoru-patterns.md)
 - [Karar kayıtları](docs/decisions/)
 - [Açık kaynak araştırmaları](research/)
+- [Muadil proje araştırmaları](muadil-proje-araştırmaları/)
 
 ## Bir sonraki kapı
 
