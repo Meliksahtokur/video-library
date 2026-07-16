@@ -75,7 +75,26 @@ Storage is deliberately not faked in those tests: the claim is that the
 constraints prevent duplicates, and a fake store would prove nothing about the
 schema that ships.
 
-## Phase 2 — Source sync and bulk caption acquisition
+## Phase 2 — Source sync and bulk caption acquisition *(partly done)*
+
+Done: `ingest --file`, both transcript adapters behind `TranscriptProvider`, the
+transcript worker with jittered pacing and a circuit breaker, and the enrichment
+worker (see ADR-0008 for what one enrichment call produces).
+
+Not done: `sync --once` — playlist/channel discovery. Until it exists, videos
+enter by link list only, so "watch this channel and pick up new videos" does not
+work yet. The RSS + cron trigger of ADR-0007 sits behind that.
+
+What the first live run taught, none of which the fake providers could have:
+
+- A block deferred only the job that hit it and left the rest of the queue
+  claimable, so the next cron tick would have walked straight back into it. The
+  circuit now closes over the whole queue.
+- `coverage_ratio` was NULL on every primary fetch: the truncation guard measures
+  against video duration and only yt-dlp reports one, so the guard was silently
+  dead on the path that matters most.
+- An enrichment cache hit — the cheapest path in the system — crashed on the
+  state machine, because `complete -> complete` was not a listed transition.
 
 This phase is the heart of the engine and covers all four of the user's entry
 types:
