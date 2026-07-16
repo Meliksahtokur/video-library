@@ -14,11 +14,17 @@ build/
 *.sqlite*
 .DS_Store
 
-# kisisel listeden orneklenen olcum manifesti — repoya girmez
+# Measurement manifest sampled from a personal playlist — never committed
 research/fixtures/transcript-sample-*.json
 
 # Raw transcript spike results contain video IDs and provider metadata
 research/results/
 
-# agent devir dosyasi — kisisel referans icerir, commit edilmez
+# Agent working files. This repository is a public portfolio piece; the
+# published tree shows the engineering, not the tooling used to produce it.
 HANDOFF.md
+AGENTS.md
+CLAUDE.md
+.claude/
+.cursor/
+.aider*
