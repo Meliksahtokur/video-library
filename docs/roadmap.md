@@ -109,6 +109,14 @@ altyapı taahhüdü yapılmaz:
 Veri modeli bu seçeneklerin hepsine hazırdır: timestamp'li segmentler,
 artifact JSON ve provenance korunduğu için çıkış katmanı sonradan eklenebilir.
 
+**Eğilim — adopt, build değil (2026-07-16 taraması):** markdown klasörünü
+bilgi tabanı olarak tüketen olgun hazır araçlar mevcut ve aktif:
+AnythingLLM (MIT, 63k★), Open WebUI knowledge (145k★), Khoj (AGPL, 35k★),
+basic-memory (MCP, AGPL). Reor arşivlenmiş (elenmiş). Bu yüzden V1'in bu
+katmana tek taahhüdü, öngörülebilir klasör ağacında temiz `.md` export
+üretmektir; birleştirme/chat/RAG yüzeyi hazır araçlara bırakılır. Kelime
+bazlı arama (`rg`/grep) aynı export üzerinde bedavaya çalışır.
+
 ## MVP dışı
 
 - Redis/Celery/Kafka/Temporal;

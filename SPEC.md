@@ -353,7 +353,10 @@ güvenli, durdurulabilir ve günler içinde tamamlanabilen batch anlamına gelir
   toplu edinme + kontrollü taksonomi motorunu vermiyor.
 - `D-007`: Bilgi çıkış katmanı (V2): pgvector mü, proje başına `.md`
   anayasa/mimari karar çıktısı mı, lokal kütüphane/export mü? Motor
-  sağlamlaşmadan karar verilmez.
+  sağlamlaşmadan karar verilmez. **Eğilim (2026-07-16): bu katman adopt,
+  build değil.** Markdown kütüphanesini tüketen olgun hazır araçlar
+  doğrulandı (AnythingLLM MIT 63k★, Open WebUI 145k★, Khoj AGPL 35k★,
+  basic-memory MCP); motorun tek taahhüdü temiz `.md` export kontratıdır.
 
 ## 13. İlgili dokümanlar
 
