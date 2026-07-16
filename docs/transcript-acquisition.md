@@ -118,3 +118,49 @@ genişletmektir.
 Detaylı seçenek ve 100/1.000/10.000 ölçek politikası için
 [acquisition-and-scale-strategy.md](acquisition-and-scale-strategy.md) esas
 alınır.
+
+## 7. Blok olayı ve doğrulanmış teşhis (2026-07-16)
+
+İlk spike koşusu 18 başarılı transcript'ten sonra bloklandı; yt-dlp aynı IP'den
+ilk çağrıda 429 aldı. Teşhis **ölçümle** kapatıldı.
+
+**Bulgu: bu kalıcı bir fingerprint/BotGuard tespiti değildi.** Aynı gün,
+kodda hiçbir değişiklik yapılmadan varsayılan web client yeniden çalıştı
+(`youtube-transcript-api` 884 segment / 1.59 s; `yt-dlp` json3 / 2.6 s).
+Fingerprint teşhisi doğru olsaydı varsayılan client'ın çalışmaması gerekirdi.
+Yaşanan şey **süreye bağlı rate/guest-session soft bloğu** idi ve kendiliğinden
+düştü. Belirleyici değişkenler IP ve **ritim**ti.
+
+Bu, yaygın "BotGuard/PoW yüzünden IP'nin önemi kalmadı" iddiasının bu vaka
+için geçerli olmadığı anlamına gelir. PO token ayrı bir risktir ve
+`PoTokenRequired`/403 olarak ayrı sınıflandırılır; IP 429 ile karıştırılmaz.
+
+Bloğu tetikleyen bizim davranışımızdı:
+
+- 30 video × 2 provider = 60 job, her video için iki provider birden çağrıldı;
+- yt-dlp her job'da 2 subprocess açıyordu (önce manual, sonra auto), her biri
+  tam player extraction yapıyordu;
+- nominal "6 saniyede bir istek" modeli sahada ~4 katı HTTP trafiğine denk
+  geldi, çünkü 6 saniye *job'lar arası* idi, *istekler arası* değil.
+
+Harness'te concurrency **yoktu**; "hepsi birden koştu" görüntüsü, cooldown
+tükenince kalan job'ları adapter'ı hiç çağırmadan tamamlanmış işaretleyen
+yalancı sayaçtı.
+
+Alınan önlemler: provider başına tek çağrı (API primary / yt-dlp fallback),
+yt-dlp'de tek subprocess, `client=tv` + `skip=translated_subs`, batch başına tek
+uzun ömürlü session, sabit aralık yerine jitter, ve in-process cooldown yerine
+checkpoint + `retry_at`.
+
+### Ölçülen extractor ayarları
+
+`--extractor-args "youtube:client=tv"` varsayılan client ile **birebir aynı**
+çıktıyı verdi (1767 event, 33.632 karakter, aynı timestamp'ler). Ban kırıcı
+değil; JS challenge yüzeyini daralttığı için ucuz sertleştirme olarak kalıcı
+açıldı. `client=android` denenmedi: güncel PO-token matrisinde token istiyor,
+`tv` daha temiz seçim.
+
+Bilinen kırılganlık uyarıları (şu an bloklayıcı değil): yt-dlp "no supported
+JavaScript runtime (deno)" ve "no impersonate target" uyarısı veriyor. `deno`
+ve `curl_cffi` kurmak ileriye dönük ucuz sigortadır; blok geri gelirse ilk
+bakılacak kaldıraçlar bunlardır.

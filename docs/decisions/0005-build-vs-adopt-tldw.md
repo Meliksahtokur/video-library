@@ -1,7 +1,21 @@
 # ADR-0005: Build vs adopt — tldw_server denemesi
 
-- Durum: **Accepted — Seçenek B (build)**
-- Tarih: 2026-07-16 (aynı gün karara bağlandı)
+- Durum: **Accepted — entegrasyon-öncelikli (integrate-first); yalnız çekirdek yazılır**
+- Tarih: 2026-07-16 (aynı gün karara bağlandı; 2026-07-16 akşamı duruş düzeltildi)
+
+> **Düzeltme (2026-07-16, kullanıcı):** Bu ADR'nin ilk hali "Seçenek B (build)"
+> diyordu ve kullanıcının duruşunu fazla katı kaydetmişti. Kullanıcının kendi
+> ifadesiyle: *"kendi motorumuzu yapmamız şart demedim; yapmakta sakınca yok
+> ama zaten çalışan ürün varsa sıfırdan icat etmenin anlamı yok. Asıl iş motor
+> yazmak değil, araçları optimize edip birbirine bağlamak — pipeline'da
+> sorunsuz akış."*
+>
+> Geçerli duruş **entegrasyon-öncelikli**: hazır araçlar (yt-dlp,
+> youtube-transcript-api, LLM sağlayıcıları, gerekirse tldw_server) + ince
+> glue; **yalnız ayırt edici çekirdek** (taksonomi governance, provenance,
+> idempotency) özgün yazılır. Bu, aşağıdaki analizi geçersiz kılmaz — yalnız
+> "build" kelimesinin kapsamını çekirdekle sınırlar. Çekirdeğin tam tanımı ve
+> araç sınırı için bkz. **ADR-0006**.
 
 ## Bağlam
 
@@ -51,8 +65,9 @@ Faz 1 (çekirdek package ve şema) başlamadan önce, en fazla bir gün ayrılar
 
 ## Sonuç — Karar (2026-07-16)
 
-Kullanıcı ürün kapsamını netleştirdi ve **B (build)** seçildi; karar deneme
-yerine kapsam netleşmesiyle kapandı:
+Kullanıcı ürün kapsamını netleştirdi ve **B**, "yalnız çekirdeği yaz, gerisini
+entegre et" biçiminde seçildi; karar deneme yerine kapsam netleşmesiyle
+kapandı:
 
 - Çekirdek ihtiyaç bir **altyazı kütüphanesi motoru**: şahsi listeler, yayıncı
   playlistleri, kanal-bulk ve link listelerinden **medya indirmeden toplu**
@@ -66,3 +81,8 @@ yerine kapsam netleşmesiyle kapandı:
 tldw_server'ın Docker denemesi zorunlu kapı olmaktan çıktı; ileride RAG/chat
 yüzeyi için **koexist (C)** değerlendirmesi olarak opsiyonel kalır. Gate 0 bu
 kararla tam kapanmıştır.
+
+Not (2026-07-16): tldw_server edinim sorununu **çözmez** — o da sunucu
+tarafında yt-dlp/InnerTube kullanır ve aynı IP'den aynı rate bloğunu yer;
+Docker ağ çıkışını değiştirmez. Değerlendirilecekse yeri pipeline'ın
+aşağısıdır (kütüphane/özet/RAG yüzeyi), edinim katmanı değil.
