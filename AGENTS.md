@@ -1,0 +1,29 @@
+# Agent Instructions
+
+Bu repo bağımsız `video-library` servisidir.
+
+## Sınırlar
+
+- `tools-bank` runtime bağımlılığı ekleme. Yalnız geliştirme/review
+  orkestrasyonunda kullanılabilir.
+- `is-motoru` kodunu doğrudan import etme. Uygun protokol, idempotency ve hata
+  izolasyonu desenlerini bu servise uyarlayarak uygula.
+- İlk transcript spike tamamlanmadan queue, vector DB veya ağır UI kurma.
+- Yeni secret, cookie veya tokenı repoya yazma.
+- Unofficial YouTube erişimini sessizce varsayılanlaştırma; provider ve risk
+  metadata'sını kalıcılaştır.
+
+## Uygulama ilkeleri
+
+- Python package: `src/video_library/`
+- Testler: `tests/`
+- Postgres constraint'leri idempotency'nin ana kaynağıdır.
+- İşler lease + bounded retry ile çalışır.
+- Her LLM artifact'ında model, prompt/schema sürümü, input hash ve taxonomy
+  sürümü saklanır.
+- LLM yalnız mevcut taxonomy ID'lerini seçebilir; uyumsuz içerik proposal olur.
+- Transcript segmentleri timestamp bilgisini korur.
+
+## Git
+
+Yerel commit yapılabilir. Push ve remote oluşturma ayrı kullanıcı onayıdır.
