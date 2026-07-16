@@ -55,6 +55,11 @@ Motorun kalbi bu fazdır; kullanıcının dört giriş türünün tamamını kap
 - `worker --once --max-jobs N`: subtitle-only transcript worker.
 - Restartable batch manifest, lease, retry/backoff ve `sync_runs` görünürlüğü
   — yüzlerce videoluk backlog kesintiden sonra kaldığı yerden devam eder.
+- **Tekrar tarama ucuz ve görünürdür:** aynı kaynak aylar sonra yeniden
+  tarandığında var olan videolar (unique `youtube_video_id` + değişmemiş
+  transcript hash) pas geçilir — ne transcript yeniden çekilir ne LLM çağrılır
+  — ve kullanıcıya sync özeti raporlanır: görülen / yeni / zaten vardı
+  (atlandı) / kaldırılmış sayıları (`sync_runs`'tan).
 - Seçilen transcript adapter zinciri (Faz 0B kararı).
 
 Çıkış kapısı: kullanıcının gerçek listelerinden/kanallarından en az birkaç yüz

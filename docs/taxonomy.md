@@ -1,6 +1,21 @@
 # Taksonomi ve LLM Kontratı
 
-## 1. Eksenler
+## 0. İki katmanlı sınıflandırma
+
+Sınıflandırma iki ayrı katmandır ve karıştırılmaz:
+
+1. **Yayıncı katmanı (deterministik, LLM'siz):** kanal/yayıncı bilgisi video
+   metadata'sından gelir (`videos` tablosundaki kanal kimliği). Kütüphane her
+   zaman yayıncıya göre filtrelenebilir; bu katman için LLM çağrısı, taksonomi
+   node'u veya governance gerekmez ve maliyeti sıfırdır.
+2. **İçerik katmanı (LLM, kontrollü):** aşağıdaki eksenler + açık uçlu
+   entity/keyword'ler. Yalnız bu katman LLM çıktısıdır ve allowlist/proposal
+   kurallarına tabidir.
+
+Aynı sorgu iki katmanı birleştirebilir: "X kanalındaki, `AI > Agents` konulu,
+ileri seviye videolar".
+
+## 1. Eksenler (içerik katmanı)
 
 Taksonomi tek bir kategori alanına sıkıştırılmaz. Her video aşağıdaki bağımsız
 eksenlerde sınıflandırılır:
