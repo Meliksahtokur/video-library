@@ -1,140 +1,155 @@
-# MVP Yol Haritası
+# MVP Roadmap
 
-Ürün çekirdeği bir **altyazı kütüphanesi motorudur**: kullanıcının şahsi
-listeleri, yayıncı playlistleri, bir kanalın tüm videoları veya verilen link
-listelerinden **medya indirmeden, topluca** altyazı edinir; LLM altyazıları
-okuyup özetler ve kontrollü taksonomiyle sınıflandırır; kullanıcı özetleri
-okur ve kütüphanede arar.
+The product core is a **caption library engine**: it acquires captions **in bulk,
+without downloading media**, from the user's personal lists, publisher playlists,
+every video on a channel, or a supplied list of links; an LLM reads and
+summarizes those captions and classifies them against a controlled taxonomy; the
+user reads the summaries and searches the library.
 
-Edinilen bilginin ikinci hayatı (vektörleştirme, proje başına `.md`
-anayasa/mimari karar dosyaları, lokal bilgi kütüphanesi) **V2 kararıdır** ve
-motor sağlamlaşmadan verilmez (`D-007`).
+The second life of that knowledge (vectorization, per-project `.md`
+constitution/architecture-decision files, a local knowledge library) is a **V2
+decision** (`D-007`) and is not made until the engine is solid.
 
-Her faz bir sonraki fazın harcamasını haklı çıkaran kanıt üretir.
+Each phase produces the evidence that justifies the next phase's spend.
 
-## Faz 0A — Muadil proje ve provider araştırması *(tamamlandı)*
+## Phase 0A — Equivalent project and provider research *(complete)*
 
-- En yakın açık kaynak projeler klonlanıp kaynak kod/GitNexus ile incelendi
-  (raporlar 01-11); ürün-ölçeği muadiller web temelli eklendi (12-15).
-- Lisanslar kaydedildi; build kararı ADR-0005 ile verildi: hiçbir mevcut ürün
-  subtitle-only toplu edinme + kontrollü taksonomi kombinasyonunu vermiyor.
+- The closest open-source projects were cloned and reviewed through their source
+  and GitNexus (reports 01–11); product-scale equivalents were added from web
+  research (12–15).
+- Licences were recorded and the build decision was made in ADR-0005: no existing
+  product provides the combination of subtitle-only bulk acquisition plus a
+  controlled taxonomy.
 
-## Faz 0B — Transcript spike
+## Phase 0B — Transcript spike *(complete)*
 
-- 30 temsilî video kümesini dondur; küme, tek kanaldan ardışık çekilen bir alt
-  grup içermeli (toplu çekim ana kullanım senaryosudur, block/rate-limit
-  davranışı ardışık yükte ölçülmeli).
-- `youtube-transcript-api` ve subtitle-only `yt-dlp` adapter prototiplerini dene.
-- Problemli alt kümede browser companion capture prototipini dene.
-- Başarı, hata sınıfı, dil/timestamp, süre ve block/rate-limit ölç.
-- Unofficial erişim için A/B/C politika kararını kaydet.
+- A frozen 30-video fixture, including a subset pulled consecutively from a
+  single channel (bulk acquisition is the main use case, so block/rate-limit
+  behaviour had to be measured under sequential load).
+- `youtube-transcript-api` and subtitle-only `yt-dlp` adapter prototypes.
+- Success, error class, language/timestamps, duration and block/rate-limit were
+  measured.
 
-Çıkış kapısı: provider sırası, retry politikası ve kabul edilen kullanım riski
-belgelenmiş olmalı.
+Exit gate — satisfied:
 
-## Faz 1 — Çekirdek package ve şema
+- **Provider order:** `youtube-transcript-api` primary, `yt-dlp` fallback,
+  decided on ban surface rather than speed (ADR-0002).
+- **Retry policy:** jittered 4–8 s pacing, bounded retry, and a circuit breaker
+  that defers the remainder of a run instead of retrying into a block.
+- **Accepted usage risk:** option A — general use of unofficial adapters
+  (ADR-0002).
 
-- Python package ve migration altyapısı.
-- Postgres tabloları/constraint'leri; kaynak modeli `source_type`
-  (`playlist | channel | link_list`) ile playlist'e normalize edilir
-  (kanal = uploads playlist'i).
-- Provider, storage ve LLM protokolleri.
-- Fake provider'larla state-machine ve idempotency testleri.
+Result: 60/60 jobs, both providers 30/30, combined retrieval 100%, p95 under
+20 s, minimum coverage 99.8%, no deferrals, no media files. The browser companion
+prototype was not needed — the run produced no problem subset — so it is deferred
+to a recovery role (ADR-0004).
 
-Çıkış kapısı: aynı video/membership/job tekrar işlendiğinde duplicate oluşmuyor.
+## Phase 1 — Core package and schema
 
-## Faz 2 — Kaynak sync ve toplu altyazı edinme
+- Python package and migration infrastructure.
+- Postgres tables/constraints; the source model is normalized to a playlist via
+  `source_type` (`playlist | channel | link_list`), where a channel is its
+  uploads playlist.
+- Provider, storage and LLM protocols.
+- State-machine and idempotency tests with fake providers.
 
-Motorun kalbi bu fazdır; kullanıcının dört giriş türünün tamamını kapsar:
+Exit gate: reprocessing the same video/membership/job creates no duplicate.
 
-- `sync --once`: konfigüre playlist **ve kanal** kaynaklarını tarar
-  (kanal, uploads playlist'i olarak; resmi API veya `yt-dlp --flat-playlist`).
-- `ingest URL_OR_ID... | --file links.txt`: link listelerinden toplu import.
-- Şahsi/private listeler: OAuth adapter (opsiyonel) veya browser/manuel
-  export importu; `Watch Later` yalnız manuel/companion yoluyla.
-- `worker --once --max-jobs N`: subtitle-only transcript worker.
-- Restartable batch manifest, lease, retry/backoff ve `sync_runs` görünürlüğü
-  — yüzlerce videoluk backlog kesintiden sonra kaldığı yerden devam eder.
-- **Tekrar tarama ucuz ve görünürdür:** aynı kaynak aylar sonra yeniden
-  tarandığında var olan videolar (unique `youtube_video_id` + değişmemiş
-  transcript hash) pas geçilir — ne transcript yeniden çekilir ne LLM çağrılır
-  — ve kullanıcıya sync özeti raporlanır: görülen / yeni / zaten vardı
-  (atlandı) / kaldırılmış sayıları (`sync_runs`'tan).
-- Seçilen transcript adapter zinciri (Faz 0B kararı).
+## Phase 2 — Source sync and bulk caption acquisition
 
-Çıkış kapısı: kullanıcının gerçek listelerinden/kanallarından en az birkaç yüz
-videoluk altyazı backlog'u, bounded batch'lerle ve hiçbir medya dosyası
-indirilmeden tamamlanıyor; aynı kaynak iki kez tarandığında ikinci tur yalnız
-değişiklik üretir; tek provider hatası diğer videoları durdurmaz.
+This phase is the heart of the engine and covers all four of the user's entry
+types:
 
-## Faz 3 — Structured enrichment
+- `sync --once`: scans configured playlist **and channel** sources (a channel as
+  its uploads playlist; official API or `yt-dlp --flat-playlist`).
+- `ingest URL_OR_ID... | --file links.txt`: bulk import from link lists.
+- Personal/private lists: an OAuth adapter (optional) or a browser/manual export
+  import; `Watch Later` only via the manual/companion path.
+- `worker --once --max-jobs N`: the subtitle-only transcript worker.
+- Restartable batch manifest, lease, retry/backoff and `sync_runs` visibility —
+  a backlog of hundreds of videos resumes where it stopped after an interruption.
+- **Re-scanning is cheap and visible:** when the same source is scanned again
+  months later, existing videos (unique `youtube_video_id` plus an unchanged
+  transcript hash) are skipped — no transcript refetch, no LLM call — and the
+  user gets a sync summary: seen / new / already present (skipped) / removed
+  counts, from `sync_runs`.
+- The provider chain chosen in Phase 0B.
 
-- Bir video için tek JSON-schema çağrısı: özet + taksonomi sınıflandırması.
-- Artifact cache key ve provenance.
-- Mevcut taxonomy-ID allowlist doğrulaması.
-- Proposal kuyruğu ve bir repair sınırı.
+Exit gate: a caption backlog of at least a few hundred videos from the user's
+real lists/channels completes in bounded batches with no media file downloaded;
+scanning the same source twice makes the second pass produce only changes; a
+single provider failure does not stop the other videos.
 
-Çıkış kapısı: transcript hash değişmeden ikinci LLM çağrısı yok; uydurma category
-ID kalıcılaşmıyor.
+## Phase 3 — Structured enrichment
 
-## Faz 4 — Basit kütüphane yüzeyi
+- One JSON-schema call per video: summary plus taxonomy classification.
+- Artifact cache key and provenance.
+- Allowlist validation against existing taxonomy IDs.
+- A proposal queue and a single repair attempt limit.
 
-- Önce CLI; sonra küçük server-rendered UI.
-- Playlist/kanal, konu, tür, seviye, amaç ve dil filtreleri.
-- Özet, transcript ve timestamp'li YouTube linkleri.
+Exit gate: no second LLM call while the transcript hash is unchanged; an invented
+category ID never persists.
 
-Çıkış kapısı: kullanıcı seçili koleksiyonda aradığını metadata filtreleriyle
-bulabiliyor ve özetleri akıcı biçimde okuyabiliyor.
+## Phase 4 — A simple library surface
 
-## Faz 5 — Arama
+- CLI first; then a small server-rendered UI.
+- Filters for playlist/channel, topic, type, level, purpose and language.
+- Summary, transcript and timestamped YouTube links.
 
-- Önce Postgres full-text search.
-- Ölçülen ihtiyaç varsa deterministic chunking.
-- Değer kanıtlanırsa pgvector/embedding.
+Exit gate: the user can find what they are looking for in a chosen collection
+using metadata filters, and can read the summaries comfortably.
 
-Çıkış kapısı: ayrı bir vector altyapısı ancak full-text baseline'a karşı anlamlı
-kalite kazancı gösterirse eklenir.
+## Phase 5 — Search
 
-## Faz 6 — Governance ve ergonomi
+- Postgres full-text search first.
+- Deterministic chunking if a measured need appears.
+- pgvector/embeddings if the value is proven.
 
-- 20-30 proposal için batch taxonomy review.
+Exit gate: separate vector infrastructure is added only if it shows a meaningful
+quality gain over the full-text baseline.
+
+## Phase 6 — Governance and ergonomics
+
+- Batch taxonomy review for 20–30 proposals.
 - Browser companion/manual add.
-- Daha sık trigger veya API.
-- Gerekirse birden çok worker ve outbox/event görünürlüğü.
+- More frequent triggers, or the API.
+- Multiple workers and outbox/event visibility if needed.
 
-## V2 — Bilgi çıkış katmanı *(karar verilmedi, D-007)*
+## V2 — The knowledge output layer *(undecided, D-007)*
 
-Motor sağlamlaştıktan sonra ayrı değerlendirilecek seçenekler; şimdiden hiçbir
-altyapı taahhüdü yapılmaz:
+Options to evaluate separately once the engine is solid; no infrastructure is
+committed to now:
 
-- pgvector/embedding ile öğrenilenlerin vektörleştirilmesi (Faz 5 kapısına tabi);
-- proje başına `.md` çıktılar: anayasa, mimari kararlar, ders çıkarımları;
-- doğrudan lokal bilgi kütüphanesi/export yüzeyi.
+- vectorizing what has been learned, with pgvector/embeddings (subject to the
+  Phase 5 gate);
+- per-project `.md` outputs: constitution, architecture decisions, lessons
+  learned;
+- a direct local knowledge library/export surface.
 
-Veri modeli bu seçeneklerin hepsine hazırdır: timestamp'li segmentler,
-artifact JSON ve provenance korunduğu için çıkış katmanı sonradan eklenebilir.
+The data model is ready for all of these: because timestamped segments, artifact
+JSON and provenance are preserved, the output layer can be added later.
 
-**Eğilim — adopt, build değil (2026-07-16 taraması):** markdown klasörünü
-bilgi tabanı olarak tüketen olgun hazır araçlar mevcut ve aktif:
-AnythingLLM (MIT, 63k★), Open WebUI knowledge (145k★), Khoj (AGPL, 35k★),
-basic-memory (MCP, AGPL). Reor arşivlenmiş (elenmiş). Bu yüzden V1'in bu
-katmana tek taahhüdü, öngörülebilir klasör ağacında temiz `.md` export
-üretmektir; birleştirme/chat/RAG yüzeyi hazır araçlara bırakılır. Kelime
-bazlı arama (`rg`/grep) aynı export üzerinde bedavaya çalışır.
+**Leaning — adopt, not build (2026-07-16 survey):** mature, actively maintained
+tools already consume a markdown folder as a knowledge base: AnythingLLM (MIT,
+63k★), Open WebUI knowledge (145k★), Khoj (AGPL, 35k★), basic-memory (MCP, AGPL).
+Reor is archived (eliminated). So V1's only commitment to this layer is to
+produce clean `.md` exports in a predictable folder tree; the
+merge/chat/RAG surface is left to existing tools. Keyword search (`rg`/grep)
+works over the same export for free.
 
-## MVP dışı
+## Out of MVP scope
 
 - Redis/Celery/Kafka/Temporal;
-- özel sürekli daemon;
-- otomatik browser/cookie/proxy ladder;
-- her videoda çoklu LLM agent akışı;
-- baştan vector-only arama;
-- production runtime bağımlılığı olarak tools-bank.
+- a bespoke long-running daemon;
+- an automatic browser/cookie/proxy ladder;
+- a multi-LLM-agent flow per video;
+- vector-only search from the start;
+- tools-bank as a production runtime dependency.
 
 ## Portfolio release
 
-- Reproducible local setup ve demo fixture.
-- CI, benchmark ve provider decision raporu.
-- Güncel SPEC/ADR/tehdit modeli.
-- Screenshot veya kısa demo.
-- Public remote/release yalnız kullanıcı onayıyla.
+- Reproducible local setup and a demo fixture.
+- CI, benchmarks and the provider decision report.
+- Current SPEC/ADRs/threat model.
+- A screenshot or a short demo.
+- Public remote/release only with the user's approval.

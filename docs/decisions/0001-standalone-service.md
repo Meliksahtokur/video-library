@@ -1,23 +1,25 @@
-# ADR-0001: Bağımsız küçük servis
+# ADR-0001: Standalone small service
 
-- Durum: Accepted
-- Tarih: 2026-07-16
+- Status: Accepted
+- Date: 2026-07-16
 
-## Bağlam
+## Context
 
-Video ingestion, transcript edinme ve kişisel bilgi kütüphanesi; `is-motoru`
-ilan pipeline'ından ve `tools-bank` multi-agent control-plane'inden farklı yaşam
-döngüsü, veri modeli ve operasyonel risklere sahiptir.
+Video ingestion, transcript acquisition and a personal knowledge library have a
+different lifecycle, data model and operational risk profile than the `is-motoru`
+listing pipeline and the `tools-bank` multi-agent control plane.
 
-## Karar
+## Decision
 
-Sistem `/home/melik/video-library` altında bağımsız repo ve deploy birimi olur.
-`is-motoru`dan desenler yeniden uygulanabilir; runtime importu yapılmaz.
-`tools-bank` yalnız geliştirme/review orkestrasyonunda kalır.
+The system becomes an independent repository and deploy unit under
+`/home/melik/video-library`. Patterns from `is-motoru` may be reimplemented; its
+code is never imported at runtime. `tools-bank` stays confined to
+development/review orchestration.
 
-## Sonuçlar
+## Consequences
 
-- Sınırlar ve dependency graph sade kalır.
-- Transcript-provider deneyleri diğer sistemlerin runtime'ını etkilemez.
-- Bazı protocol/idempotency fikirleri küçük miktarda yeniden uygulanır.
-- Ayrı migration, deploy ve gözlemlenebilirlik yüzeyi gerekir.
+- Boundaries and the dependency graph stay simple.
+- Transcript-provider experiments cannot affect another system's runtime.
+- A small amount of protocol/idempotency thinking is reimplemented rather than
+  shared.
+- A separate migration, deploy and observability surface is required.
