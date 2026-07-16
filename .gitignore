@@ -28,3 +28,6 @@ CLAUDE.md
 .claude/
 .cursor/
 .aider*
+
+# Local scratch database dumps
+*.dump

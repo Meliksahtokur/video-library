@@ -1,0 +1,43 @@
+[project]
+name = "video-library"
+version = "0.1.0"
+description = "A caption library engine: bulk transcript acquisition, LLM summaries, and a controlled taxonomy."
+requires-python = ">=3.12"
+dependencies = [
+    "psycopg[binary]>=3.2",
+]
+
+[project.optional-dependencies]
+providers = [
+    "youtube-transcript-api==1.2.4",
+    "yt-dlp==2026.7.4",
+]
+dev = [
+    "pytest>=9.0",
+    "ruff>=0.14",
+]
+
+[project.scripts]
+video-library = "video_library.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/video_library"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "postgres: needs a live PostgreSQL (set VIDEO_LIBRARY_TEST_DSN)",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests", "scripts"]
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
+extraPaths = ["src"]

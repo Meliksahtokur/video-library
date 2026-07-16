@@ -1,0 +1,631 @@
+"""Postgres storage.
+
+Every write here resolves "is this new?" inside a single statement. There is no
+SELECT-then-INSERT anywhere in this file, and adding one would be a bug even if
+it passed its tests: the constraint is the truth, the query is a guess.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+
+from video_library.models import (
+    DiscoveredVideo,
+    ErrorClass,
+    JobState,
+    Segment,
+    SourceType,
+    SyncReport,
+    TaxonomyAxis,
+    TranscriptResult,
+    TranscriptStatus,
+    VideoState,
+    check_video_transition,
+    normalize_name,
+)
+
+DEFAULT_LEASE = timedelta(minutes=15)
+
+
+@dataclass(frozen=True, slots=True)
+class Job:
+    id: int
+    job_type: str
+    subject_type: str
+    subject_id: int
+    input_hash: str
+    attempt: int
+    max_attempts: int
+
+    @property
+    def attempts_remaining(self) -> int:
+        return self.max_attempts - self.attempt
+
+
+class Storage:
+    """Repository over one connection. Callers own the transaction boundary."""
+
+    def __init__(self, conn: psycopg.Connection) -> None:
+        self._conn = conn
+
+    # -- sources ------------------------------------------------------------
+
+    def upsert_playlist(
+        self,
+        *,
+        youtube_ref: str,
+        source_type: SourceType,
+        title: str | None = None,
+    ) -> int:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO playlists (youtube_ref, source_type, title)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (youtube_ref) DO UPDATE
+                    SET title = COALESCE(EXCLUDED.title, playlists.title),
+                        updated_at = now()
+                RETURNING id
+                """,
+                (youtube_ref, source_type.value, title),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            return row[0]
+
+    # -- videos and membership ---------------------------------------------
+
+    def upsert_video(self, video: DiscoveredVideo) -> tuple[int, bool]:
+        """Insert or refresh a video. Returns (id, was_created).
+
+        `xmax = 0` is Postgres's own answer to "did this INSERT actually insert?",
+        read from the same statement that wrote. Asking in a second query would
+        race.
+        """
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO videos (
+                    youtube_video_id, title, channel_id, channel_title,
+                    published_at, duration_ms
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (youtube_video_id) DO UPDATE
+                    SET title = COALESCE(EXCLUDED.title, videos.title),
+                        channel_id = COALESCE(EXCLUDED.channel_id, videos.channel_id),
+                        channel_title =
+                            COALESCE(EXCLUDED.channel_title, videos.channel_title),
+                        published_at = COALESCE(EXCLUDED.published_at, videos.published_at),
+                        duration_ms = COALESCE(EXCLUDED.duration_ms, videos.duration_ms),
+                        updated_at = now()
+                RETURNING id, (xmax = 0) AS created
+                """,
+                (
+                    video.youtube_video_id,
+                    video.title,
+                    video.channel_id,
+                    video.channel_title,
+                    video.published_at,
+                    video.duration_ms,
+                ),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            return row[0], row[1]
+
+    def upsert_membership(
+        self,
+        *,
+        playlist_id: int,
+        video_id: int,
+        position: int | None = None,
+    ) -> bool:
+        """Record that a video is in a playlist. Returns True if newly linked.
+
+        A membership seen again is refreshed, and one that was `removed` returns
+        to `present` — a video can leave a playlist and come back.
+        """
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO playlist_videos (playlist_id, video_id, position)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (playlist_id, video_id) DO UPDATE
+                    SET position = COALESCE(EXCLUDED.position, playlist_videos.position),
+                        state = 'present',
+                        last_seen_at = now()
+                RETURNING (xmax = 0) AS created
+                """,
+                (playlist_id, video_id, position),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            return row[0]
+
+    def mark_absent_memberships_removed(
+        self,
+        *,
+        playlist_id: int,
+        present_video_ids: list[int],
+    ) -> int:
+        """Mark memberships not seen in this scan as removed. Never deletes (FR-002)."""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE playlist_videos
+                   SET state = 'removed'
+                 WHERE playlist_id = %s
+                   AND state = 'present'
+                   AND NOT (video_id = ANY(%s))
+                """,
+                (playlist_id, present_video_ids),
+            )
+            return cur.rowcount
+
+    def get_video_state(self, video_id: int) -> VideoState | None:
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT state FROM videos WHERE id = %s", (video_id,))
+            row = cur.fetchone()
+            return None if row is None else VideoState(row[0])
+
+    def advance_video_state(self, video_id: int, target: VideoState) -> VideoState:
+        """Move a video to `target`, refusing a transition the machine forbids.
+
+        The row is locked for the check, so the current state cannot change between
+        validating it and writing the new one.
+        """
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT state FROM videos WHERE id = %s FOR UPDATE", (video_id,))
+            row = cur.fetchone()
+            if row is None:
+                raise LookupError(f"video {video_id} not found")
+
+            current = VideoState(row[0])
+            check_video_transition(current, target)
+
+            cur.execute(
+                "UPDATE videos SET state = %s, updated_at = now() WHERE id = %s",
+                (target.value, video_id),
+            )
+            return target
+
+    # -- transcripts --------------------------------------------------------
+
+    def save_transcript(
+        self,
+        *,
+        video_id: int,
+        result: TranscriptResult,
+        coverage_ratio: float | None = None,
+    ) -> tuple[int, bool]:
+        """Persist a found transcript. Returns (id, was_created).
+
+        Re-fetching an unchanged transcript hits the identity constraint and
+        returns the existing row, which is what stops the LLM from running twice.
+        """
+        if result.status is not TranscriptStatus.FOUND:
+            raise ValueError(f"cannot save a {result.status} transcript")
+
+        digest = result.transcript_hash
+        assert digest is not None
+        segments = [segment.as_dict() for segment in result.segments]
+
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO transcripts (
+                    video_id, provider, provider_version, language, is_generated,
+                    segments, transcript_hash, character_count, segment_count,
+                    coverage_ratio, provider_metadata
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (video_id, provider, language, transcript_hash) DO UPDATE
+                    SET retrieved_at = now()
+                RETURNING id, (xmax = 0) AS created
+                """,
+                (
+                    video_id,
+                    result.provider,
+                    result.provider_version,
+                    result.language,
+                    result.is_generated,
+                    json.dumps(segments),
+                    digest,
+                    result.character_count,
+                    len(result.segments),
+                    coverage_ratio,
+                    json.dumps(result.provider_metadata),
+                ),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            return row[0], row[1]
+
+    def get_transcript_segments(self, transcript_id: int) -> list[Segment]:
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT segments FROM transcripts WHERE id = %s", (transcript_id,))
+            row = cur.fetchone()
+            if row is None:
+                raise LookupError(f"transcript {transcript_id} not found")
+            return [Segment.from_dict(item) for item in row[0]]
+
+    # -- artifacts ----------------------------------------------------------
+
+    def save_artifact(
+        self,
+        *,
+        video_id: int,
+        artifact_type: str,
+        input_hash: str,
+        model: str,
+        provider: str,
+        prompt_version: str,
+        schema_version: str,
+        taxonomy_version: str,
+        output: dict[str, Any],
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+    ) -> tuple[int, bool]:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO artifacts (
+                    video_id, artifact_type, input_hash, model, provider,
+                    prompt_version, schema_version, taxonomy_version, output,
+                    input_tokens, output_tokens
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (video_id, artifact_type, input_hash, prompt_version,
+                             taxonomy_version)
+                    DO NOTHING
+                RETURNING id
+                """,
+                (
+                    video_id,
+                    artifact_type,
+                    input_hash,
+                    model,
+                    provider,
+                    prompt_version,
+                    schema_version,
+                    taxonomy_version,
+                    json.dumps(output),
+                    input_tokens,
+                    output_tokens,
+                ),
+            )
+            row = cur.fetchone()
+            if row is not None:
+                return row[0], True
+
+            # DO NOTHING returns nothing, so the row already existed. Read it back;
+            # the caller needs the ID and must not be told it created one.
+            cur.execute(
+                """
+                SELECT id FROM artifacts
+                 WHERE video_id = %s AND artifact_type = %s AND input_hash = %s
+                   AND prompt_version = %s AND taxonomy_version = %s
+                """,
+                (video_id, artifact_type, input_hash, prompt_version, taxonomy_version),
+            )
+            existing = cur.fetchone()
+            assert existing is not None
+            return existing[0], False
+
+    def find_artifact(
+        self,
+        *,
+        video_id: int,
+        artifact_type: str,
+        input_hash: str,
+        prompt_version: str,
+        taxonomy_version: str,
+    ) -> dict[str, Any] | None:
+        with self._conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT * FROM artifacts
+                 WHERE video_id = %s AND artifact_type = %s AND input_hash = %s
+                   AND prompt_version = %s AND taxonomy_version = %s
+                """,
+                (video_id, artifact_type, input_hash, prompt_version, taxonomy_version),
+            )
+            return cur.fetchone()
+
+    # -- taxonomy -----------------------------------------------------------
+
+    def active_taxonomy_ids(self, taxonomy_version: str) -> set[str]:
+        """The allowlist handed to the LLM. Only these IDs may come back."""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM taxonomy_nodes WHERE taxonomy_version = %s AND active",
+                (taxonomy_version,),
+            )
+            return {row[0] for row in cur.fetchall()}
+
+    def link_taxonomy(
+        self,
+        *,
+        video_id: int,
+        artifact_id: int,
+        taxonomy_node_id: str,
+        confidence: float | None = None,
+        evidence: list[dict[str, Any]] | None = None,
+    ) -> bool:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO video_taxonomy (
+                    video_id, artifact_id, taxonomy_node_id, confidence, evidence
+                )
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (artifact_id, taxonomy_node_id) DO NOTHING
+                RETURNING id
+                """,
+                (
+                    video_id,
+                    artifact_id,
+                    taxonomy_node_id,
+                    confidence,
+                    json.dumps(evidence or []),
+                ),
+            )
+            return cur.fetchone() is not None
+
+    def record_proposal(
+        self,
+        *,
+        taxonomy_version: str,
+        axis: TaxonomyAxis,
+        proposed_name: str,
+        parent_id: str | None = None,
+        scope_note: str | None = None,
+        evidence: list[dict[str, Any]] | None = None,
+    ) -> tuple[int, bool]:
+        """Queue a proposal, merging with an identical one. Returns (id, was_created).
+
+        The same idea arriving from a second video bumps the counts rather than
+        creating a rival row — that is what makes batch review possible.
+        """
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO taxonomy_proposals (
+                    taxonomy_version, axis, parent_id, proposed_name,
+                    normalized_name, scope_note, evidence
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (taxonomy_version, axis, parent_id, normalized_name) DO UPDATE
+                    SET occurrence_count = taxonomy_proposals.occurrence_count + 1,
+                        distinct_video_count = taxonomy_proposals.distinct_video_count + 1,
+                        evidence = taxonomy_proposals.evidence || EXCLUDED.evidence,
+                        updated_at = now()
+                RETURNING id, (xmax = 0) AS created
+                """,
+                (
+                    taxonomy_version,
+                    axis.value,
+                    parent_id,
+                    proposed_name,
+                    normalize_name(proposed_name),
+                    scope_note,
+                    json.dumps(evidence or []),
+                ),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            return row[0], row[1]
+
+    # -- jobs ---------------------------------------------------------------
+
+    def enqueue(
+        self,
+        *,
+        job_type: str,
+        subject_type: str,
+        subject_id: int,
+        input_hash: str = "",
+        max_attempts: int = 3,
+    ) -> int | None:
+        """Queue work. Returns the job id, or None if an active job already exists.
+
+        The partial unique index decides, not a lookup: two workers racing to
+        enqueue the same subject produce one job.
+        """
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO jobs (job_type, subject_type, subject_id, input_hash,
+                                  max_attempts)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (job_type, subject_type, subject_id, input_hash)
+                    WHERE state IN ('pending', 'running', 'deferred')
+                    DO NOTHING
+                RETURNING id
+                """,
+                (job_type, subject_type, subject_id, input_hash, max_attempts),
+            )
+            row = cur.fetchone()
+            return None if row is None else row[0]
+
+    def claim(
+        self,
+        *,
+        job_type: str,
+        owner: str,
+        lease: timedelta = DEFAULT_LEASE,
+        now: datetime | None = None,
+    ) -> Job | None:
+        """Claim one due job under a lease, or return None.
+
+        `FOR UPDATE SKIP LOCKED` lets several workers claim concurrently without
+        handing the same job to two of them. A `running` job whose lease expired is
+        claimable again — that is the whole point of a lease, and it is why a
+        crashed worker does not strand its work.
+        """
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE jobs
+                   SET state = 'running',
+                       attempt = attempt + 1,
+                       lease_owner = %(owner)s,
+                       lease_expires_at = COALESCE(%(now)s, now()) + %(lease)s,
+                       updated_at = now()
+                 WHERE id = (
+                     SELECT id FROM jobs
+                      WHERE job_type = %(job_type)s
+                        AND attempt < max_attempts
+                        AND (
+                            (state IN ('pending', 'deferred')
+                             AND retry_at <= COALESCE(%(now)s, now()))
+                            OR (state = 'running'
+                                AND lease_expires_at < COALESCE(%(now)s, now()))
+                        )
+                      ORDER BY retry_at, id
+                      FOR UPDATE SKIP LOCKED
+                      LIMIT 1
+                 )
+                RETURNING id, job_type, subject_type, subject_id, input_hash,
+                          attempt, max_attempts
+                """,
+                {"owner": owner, "lease": lease, "job_type": job_type, "now": now},
+            )
+            row = cur.fetchone()
+            if row is None:
+                return None
+            return Job(
+                id=row[0],
+                job_type=row[1],
+                subject_type=row[2],
+                subject_id=row[3],
+                input_hash=row[4],
+                attempt=row[5],
+                max_attempts=row[6],
+            )
+
+    def complete(self, job_id: int) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE jobs
+                   SET state = 'succeeded', lease_owner = NULL, lease_expires_at = NULL,
+                       error_class = NULL, error_summary = NULL, updated_at = now()
+                 WHERE id = %s
+                """,
+                (job_id,),
+            )
+
+    def fail(
+        self,
+        job_id: int,
+        *,
+        error_class: ErrorClass,
+        error_summary: str | None = None,
+        retry_in: timedelta | None = None,
+    ) -> JobState:
+        """Record a failure. Retries while the budget allows, then gives up.
+
+        Returns the resulting state so the caller does not have to re-read it.
+        """
+        retryable = retry_in is not None
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE jobs
+                   SET state = CASE
+                           WHEN %(retryable)s AND attempt < max_attempts THEN 'pending'
+                           ELSE 'failed'
+                       END::job_state,
+                       retry_at = CASE
+                           WHEN %(retryable)s THEN now() + %(retry_in)s
+                           ELSE retry_at
+                       END,
+                       lease_owner = NULL,
+                       lease_expires_at = NULL,
+                       error_class = %(error_class)s,
+                       error_summary = %(error_summary)s,
+                       updated_at = now()
+                 WHERE id = %(job_id)s
+                RETURNING state
+                """,
+                {
+                    "retryable": retryable,
+                    "retry_in": retry_in or timedelta(0),
+                    "error_class": error_class.value,
+                    "error_summary": error_summary,
+                    "job_id": job_id,
+                },
+            )
+            row = cur.fetchone()
+            assert row is not None
+            return JobState(row[0])
+
+    def defer(self, job_id: int, *, retry_in: timedelta, error_class: ErrorClass) -> None:
+        """Park a job without spending an attempt.
+
+        A provider-wide block is not this job's fault. Charging it an attempt would
+        burn the retry budget of work that never actually ran (the Phase 0B lesson).
+        """
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE jobs
+                   SET state = 'deferred',
+                       attempt = GREATEST(attempt - 1, 0),
+                       retry_at = now() + %s,
+                       lease_owner = NULL,
+                       lease_expires_at = NULL,
+                       error_class = %s,
+                       updated_at = now()
+                 WHERE id = %s
+                """,
+                (retry_in, error_class.value, job_id),
+            )
+
+    def job_row(self, job_id: int) -> dict[str, Any] | None:
+        with self._conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT * FROM jobs WHERE id = %s", (job_id,))
+            return cur.fetchone()
+
+    # -- sync visibility ----------------------------------------------------
+
+    def record_sync_run(
+        self,
+        *,
+        playlist_id: int,
+        report: SyncReport,
+        cursor: str | None = None,
+        error_class: ErrorClass | None = None,
+        error_summary: str | None = None,
+    ) -> int:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO sync_runs (
+                    playlist_id, finished_at, seen_count, new_count, skipped_count,
+                    removed_count, cursor, error_class, error_summary
+                )
+                VALUES (%s, now(), %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    playlist_id,
+                    report.seen,
+                    report.new,
+                    report.skipped,
+                    report.removed,
+                    cursor,
+                    error_class.value if error_class else None,
+                    error_summary,
+                ),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            return row[0]

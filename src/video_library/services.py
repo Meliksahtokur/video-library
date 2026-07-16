@@ -1,0 +1,123 @@
+"""Core use cases.
+
+This is the layer that knows the rules. Adapters below it are replaceable and the
+façades above it (CLI, HTTP, MCP) are thin — a façade that grows a decision has
+taken it from here, which is how two surfaces start disagreeing.
+"""
+
+from __future__ import annotations
+
+import re
+
+from video_library.models import (
+    DiscoveredVideo,
+    SourceType,
+    SyncReport,
+    VideoState,
+)
+from video_library.protocols import DiscoveryProvider
+from video_library.storage import Storage
+
+FETCH_TRANSCRIPT = "fetch_transcript"
+ENRICH_VIDEO = "enrich_video"
+SUBJECT_VIDEO = "video"
+
+_CHANNEL_ID = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
+_UPLOADS_ID = re.compile(r"^UU[A-Za-z0-9_-]{22}$")
+
+
+class SourceRefError(ValueError):
+    """A source reference cannot be normalized to something we can scan."""
+
+
+def uploads_playlist_ref(ref: str) -> str:
+    """Normalize a source reference to the playlist that will actually be scanned.
+
+    A channel is its uploads playlist: ``UC...`` and ``UU...`` differ by two
+    characters and address the same videos. Keeping both would let one physical
+    source enter the library twice under two identities, and no amount of
+    downstream deduplication fixes a source table that lies.
+    """
+    ref = ref.strip()
+    if _CHANNEL_ID.match(ref):
+        return "UU" + ref[2:]
+    if _UPLOADS_ID.match(ref) or ref.startswith("PL") or ref.startswith("LL"):
+        return ref
+    raise SourceRefError(f"unrecognized source reference: {ref!r}")
+
+
+def add_source(storage: Storage, *, ref: str, source_type: SourceType, title: str | None = None) -> int:
+    """Register a source. Adding the same one twice returns the same row."""
+    if source_type is SourceType.CHANNEL:
+        ref = uploads_playlist_ref(ref)
+    return storage.upsert_playlist(youtube_ref=ref, source_type=source_type, title=title)
+
+
+def ingest_video(storage: Storage, video: DiscoveredVideo, *, playlist_id: int) -> tuple[int, bool]:
+    """Ingest one discovered video. Returns (video_id, is_new_to_the_library).
+
+    This is the single normalize/upsert/enqueue path (FR-010): playlist sync, a
+    link-list import and a browser companion push all arrive here, so none of
+    them can invent its own idea of what "already have it" means.
+    """
+    video_id, created = storage.upsert_video(video)
+    storage.upsert_membership(
+        playlist_id=playlist_id,
+        video_id=video_id,
+        position=video.position,
+    )
+    if created:
+        # A video that is new to the library needs a transcript. One that already
+        # exists does not get re-fetched: that is the whole point of re-scanning
+        # being cheap. enqueue() is idempotent anyway, so a race cannot double it.
+        storage.enqueue(
+            job_type=FETCH_TRANSCRIPT,
+            subject_type=SUBJECT_VIDEO,
+            subject_id=video_id,
+        )
+        storage.advance_video_state(video_id, VideoState.TRANSCRIPT_PENDING)
+    return video_id, created
+
+
+def sync_source(
+    storage: Storage,
+    provider: DiscoveryProvider,
+    *,
+    playlist_id: int,
+    playlist_ref: str,
+    max_pages: int | None = None,
+) -> SyncReport:
+    """Scan a source and reconcile it against what we already have.
+
+    Re-scanning months later must be cheap *and* visible: existing videos are
+    skipped without a transcript refetch or an LLM call, and the counts say so
+    rather than leaving the user to infer a silent no-op.
+    """
+    seen = 0
+    new = 0
+    present_ids: list[int] = []
+    cursor: str | None = None
+    pages = 0
+
+    while True:
+        page = provider.list_playlist(playlist_ref, cursor)
+        for video in page.videos:
+            seen += 1
+            video_id, created = ingest_video(storage, video, playlist_id=playlist_id)
+            present_ids.append(video_id)
+            if created:
+                new += 1
+
+        pages += 1
+        cursor = page.cursor
+        if cursor is None or (max_pages is not None and pages >= max_pages):
+            break
+
+    removed = storage.mark_absent_memberships_removed(
+        playlist_id=playlist_id,
+        present_video_ids=present_ids,
+    )
+
+    report = SyncReport(seen=seen, new=new, skipped=seen - new, removed=removed)
+    storage.record_sync_run(playlist_id=playlist_id, report=report, cursor=cursor)
+    return report

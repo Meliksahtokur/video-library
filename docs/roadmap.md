@@ -44,16 +44,36 @@ Result: 60/60 jobs, both providers 30/30, combined retrieval 100%, p95 under
 prototype was not needed — the run produced no problem subset — so it is deferred
 to a recovery role (ADR-0004).
 
-## Phase 1 — Core package and schema
+## Phase 1 — Core package and schema *(complete)*
 
-- Python package and migration infrastructure.
+- Python package and migration infrastructure: plain SQL migrations applied in
+  order and checksummed, so an edited migration that already ran is refused
+  rather than silently diverging from a fresh database.
 - Postgres tables/constraints; the source model is normalized to a playlist via
   `source_type` (`playlist | channel | link_list`), where a channel is its
-  uploads playlist.
+  uploads playlist (`UC...` → `UU...` at the boundary).
 - Provider, storage and LLM protocols.
 - State-machine and idempotency tests with fake providers.
 
-Exit gate: reprocessing the same video/membership/job creates no duplicate.
+Exit gate — satisfied: reprocessing the same video/membership/job creates no
+duplicate. 56 tests, of which the load-bearing ones are:
+
+- the same video in two playlists is one row; re-adding a membership does not
+  duplicate; a removed membership keeps the video and can revive;
+- the same transcript saved twice is one row, and the hash ignores segment
+  boundaries — so the fallback provider cannot trigger a second LLM call for a
+  transcript the primary already fetched;
+- an unchanged input hash produces no second artifact; a changed prompt version
+  does;
+- an invented taxonomy ID cannot be persisted (the foreign key *is* the
+  allowlist), and the same proposal from many videos merges into one review row;
+- one active job per subject, while a finished job leaves the subject
+  reprocessable; two workers racing get different jobs; an expired lease is
+  reclaimable; a block *defers* without spending the retry budget.
+
+Storage is deliberately not faked in those tests: the claim is that the
+constraints prevent duplicates, and a fake store would prove nothing about the
+schema that ships.
 
 ## Phase 2 — Source sync and bulk caption acquisition
 

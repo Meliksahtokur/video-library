@@ -21,8 +21,37 @@ a frozen 30-video fixture both providers reached 30/30, at a median of 1.63 s an
 8.82 s respectively, with no media files created — see
 [the spike report](research/2026-07-16-transcript-spike-results.md).
 
-Next comes Phase 1: the core package, the Postgres schema and the idempotency
-guarantees. Canonical product and technical scope live in [SPEC.md](SPEC.md).
+Phase 1 is complete: the core package, the Postgres schema and the idempotency
+guarantees are in place, with 56 tests running against a real PostgreSQL.
+Phase 2 — source sync and bulk acquisition — is next, and it is where
+transcripts start being persisted rather than measured and discarded.
+
+Canonical product and technical scope live in [SPEC.md](SPEC.md).
+
+## Quick start
+
+Requires Python 3.12+ and a PostgreSQL you can create a database in.
+
+```bash
+createdb video_library
+uv venv .venv --python 3.12
+uv pip install --python .venv/bin/python -e .
+
+export VIDEO_LIBRARY_DSN=postgresql:///video_library
+.venv/bin/video-library migrate
+.venv/bin/video-library source-add UC_channel_id_here --type channel
+.venv/bin/video-library source-list
+```
+
+To run the tests, point them at a database they are allowed to wipe:
+
+```bash
+createdb video_library_test
+uv pip install --python .venv/bin/python -e ".[dev]"
+VIDEO_LIBRARY_TEST_DSN=postgresql:///video_library_test .venv/bin/python -m pytest
+```
+
+The Postgres-backed tests skip cleanly when `VIDEO_LIBRARY_TEST_DSN` is unset.
 
 ## Core decisions
 
