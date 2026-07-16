@@ -48,8 +48,11 @@ gözlemi olarak taşır: `expected_caption_presence`, `expected_languages`,
 - Her provider her videoda bağımsız denenir; biri başarılı oldu diye diğeri
   atlanmaz.
 - Provider başına en fazla iki retry; exponential backoff + jitter.
-- Ortalama başlangıç hızı en fazla saniyede bir video isteği; 429/block
-  görülürse koşu durdurulur ve cooldown kaydedilir.
+- The engine waits exactly six seconds between provider calls. `yt-dlp` adds
+  internal extraction/subtitle sleeps but performs zero retries. A 429/block
+  opens that provider's circuit while healthy jobs for another provider
+  continue; the engine retries the deferred job after cooldown and records the
+  cooldown event.
 - Provider sürümü, Python sürümü, tarih, IP ortam türü (local/cloud; IP'nin
   kendisi değil) ve komut/config hash'i kaydedilir.
 

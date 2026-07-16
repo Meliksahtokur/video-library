@@ -20,6 +20,10 @@ Accepted ADR ile çelişiyorsa önce karar dokümanı güncellenir.
 
 ## Uygulama ilkeleri
 
+- Source code, code comments, CLI/user-facing output, and newly written
+  technical documentation must be in English. The final LLM-generated content
+  may be Turkish when requested by the user.
+
 - Python package: `src/video_library/`
 - Testler: `tests/`
 - Postgres constraint'leri idempotency'nin ana kaynağıdır.

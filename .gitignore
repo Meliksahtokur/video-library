@@ -17,5 +17,8 @@ build/
 # kisisel listeden orneklenen olcum manifesti — repoya girmez
 research/fixtures/transcript-sample-*.json
 
+# Raw transcript spike results contain video IDs and provider metadata
+research/results/
+
 # agent devir dosyasi — kisisel referans icerir, commit edilmez
 HANDOFF.md
