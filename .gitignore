@@ -13,3 +13,6 @@ build/
 *.db
 *.sqlite*
 .DS_Store
+
+# kisisel listeden orneklenen olcum manifesti — repoya girmez
+research/fixtures/transcript-sample-*.json
