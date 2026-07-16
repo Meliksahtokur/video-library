@@ -1,9 +1,9 @@
-# Güvenlik ve Gizlilik Tasarımı
+# Security and Privacy Design
 
-Video URL'leri public olsa bile playlist tercihleri, transcript arşivi, OAuth
-tokenları ve LLM artifact'ları kişisel veri olarak ele alınır.
+Even though video URLs are public, playlist choices, the transcript archive,
+OAuth tokens and LLM artifacts are treated as personal data.
 
-## Güven sınırları
+## Trust boundaries
 
 ```text
 YouTube / hosted provider / LLM API      untrusted external systems
@@ -20,76 +20,79 @@ YouTube / hosted provider / LLM API      untrusted external systems
 Browser extension -> loopback ingest -> validation boundary
 ```
 
-Transcript metni ve video metadata'sı güvenilir instruction değildir. LLM
-promptuna açıkça veri olarak yerleştirilir; transcript içindeki "önceki
-talimatları yok say" benzeri içerik agent/tool çağrısı yaptıramaz.
+Transcript text and video metadata are not trusted instructions. They are placed
+into the LLM prompt explicitly as data; content inside a transcript such as
+"ignore previous instructions" cannot cause an agent or tool call.
 
-## Korunacak varlıklar
+## Assets to protect
 
-- YouTube API key ve OAuth refresh tokenı;
-- hosted transcript/LLM API key'leri;
-- browser companion pairing tokenı;
-- private playlist/video listesi;
-- transcript ve artifact içerikleri;
-- provider hata cevaplarında bulunabilecek URL/token/cookie parçaları.
+- The YouTube API key and OAuth refresh token;
+- hosted transcript/LLM API keys;
+- the browser companion pairing token;
+- the private playlist/video list;
+- transcript and artifact contents;
+- URL/token/cookie fragments that may appear in provider error responses.
 
-## Kontroller
+## Controls
 
-### Secret yönetimi
+### Secret management
 
-- Secretlar yalnız environment veya local secret store'dan okunur.
-- `.env`, cookie ve OAuth token dosyaları Git'e girmez.
-- Loglarda header, query token, cookie ve transcript metni redacted olur.
-- Örnek config yalnız placeholder içerir.
+- Secrets are read only from the environment or a local secret store.
+- `.env`, cookie and OAuth token files never enter Git.
+- Headers, query tokens, cookies and transcript text are redacted in logs.
+- The sample config contains placeholders only.
 
 ### Browser companion
 
-- Server varsayılan olarak yalnız `127.0.0.1` üzerinde dinler.
-- İlk eşleşmede yüksek entropili pairing token oluşturulur.
-- `Origin` allowlist, istek boyutu, segment/video sayısı sınırı uygulanır.
-- Endpoint keyfi URL fetch etmez; yalnız doğrulanmış YouTube video ID/URL kabul
-  eder.
-- Extension browser cookie'sini veya YouTube credential'ını servise göndermez.
+- The server listens on `127.0.0.1` only, by default.
+- A high-entropy pairing token is generated at first pairing.
+- An `Origin` allowlist plus request-size and segment/video-count limits apply.
+- The endpoint fetches no arbitrary URL; it accepts only a validated YouTube
+  video ID/URL.
+- The extension never sends browser cookies or YouTube credentials to the
+  service.
 
-### Provider adapter'ları
+### Provider adapters
 
-- SSRF'yi önlemek için upstream URL'leri allowlistli provider kodu üretir;
-  kullanıcıdan gelen caption URL'si körlemesine fetch edilmez.
-- Timeout, response-size ve redirect sınırı zorunludur.
-- Ham HTML/JSON kalıcı loglanmaz.
-- Provider metadata JSON'u schema ve boyut sınırından geçer.
+- To prevent SSRF, upstream URLs are produced by allowlisted provider code; a
+  caption URL coming from the user is never fetched blindly.
+- Timeout, response-size and redirect limits are mandatory.
+- Raw HTML/JSON is never logged persistently.
+- The provider metadata JSON passes a schema and a size limit.
 
 ### LLM
 
-- Transcript untrusted content olarak işaretlenir.
-- Tool kullanmayan structured-output çağrısı tercih edilir.
-- JSON schema ve taxonomy ID allowlist uygulama tarafında doğrulanır.
-- Tek repair denemesi; sınırsız self-healing loop yoktur.
-- Model/provider'a gönderilen alanlar veri minimizasyonuna uyar.
+- The transcript is marked as untrusted content.
+- A structured-output call without tools is preferred.
+- The JSON schema and the taxonomy ID allowlist are validated on the application
+  side.
+- One repair attempt; there is no unbounded self-healing loop.
+- The fields sent to the model/provider follow data minimization.
 
-### Veritabanı
+### Database
 
-- Uygulama kullanıcısı minimum yetkiyle çalışır.
-- Migration ve runtime rolleri ayrılabilir.
-- Lease owner gibi operatör metadata'sı dış UI'da gösterilmez.
-- Backup ve exportlar transcript içerebileceği için şifreli/private tutulur.
+- The application user runs with least privilege.
+- Migration and runtime roles can be separated.
+- Operator metadata such as the lease owner is not exposed in an external UI.
+- Backups and exports may contain transcripts, so they are kept
+  encrypted/private.
 
-## Tehditler ve yanıtlar
+## Threats and responses
 
-| Tehdit | Yanıt |
+| Threat | Response |
 |---|---|
-| Açık loopback endpoint'ine kötü site POST'u | pairing token + Origin allowlist |
-| Transcript prompt injection | toolsuz structured call + schema/ID validation |
-| API key'in Git/loga sızması | `.gitignore`, CI secret scan, redaction |
-| Devasa transcript ile kaynak tüketimi | response/body/segment/karakter sınırı |
-| Sonsuz retry veya ban döngüsü | bounded retry + circuit breaker |
-| Zararlı URL/SSRF | YouTube ID normalize + host allowlist |
-| Third-party code supply-chain | pinned sürüm, lisans, lockfile, update policy |
-| Public portföyde kişisel içerik | sentetik/izinli fixture, gerçek veriyi repoya koymama |
+| A malicious site POSTing to an open loopback endpoint | pairing token + Origin allowlist |
+| Transcript prompt injection | tool-free structured call + schema/ID validation |
+| An API key leaking into Git/logs | `.gitignore`, CI secret scan, redaction |
+| Resource exhaustion via a huge transcript | response/body/segment/character limits |
+| An infinite retry or ban loop | bounded retry + circuit breaker |
+| A malicious URL / SSRF | YouTube ID normalization + host allowlist |
+| Third-party code supply chain | pinned versions, licences, lockfile, update policy |
+| Personal content in a public portfolio | synthetic/permitted fixtures; real data never in the repo |
 
-## Açık kararlar
+## Open decisions
 
-- OAuth token storage backend'i.
-- Local Postgres backup/retention süresi.
-- Public demo için kullanılacak izinli video fixture'ları.
-- Hosted provider kullanılırsa veri retention ve bölge şartları.
+- The OAuth token storage backend.
+- The local Postgres backup/retention period.
+- Which permitted video fixtures to use for the public demo.
+- Data retention and region requirements if a hosted provider is used.

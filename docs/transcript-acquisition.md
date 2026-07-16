@@ -1,36 +1,40 @@
-# Transcript Edinme Politikası
+# Transcript Acquisition Policy
 
-Durum: **Karar bekliyor**. Uygulama öncesi spike zorunludur.
+Status: **Decided** (ADR-0002, option A). The spike that this document required
+before implementation is complete; §7 records what it measured.
 
-## 1. Neden en riskli katman?
+## 1. Why is this the riskiest layer?
 
-Playlist metadata'sını almak görece kararlı ve ucuzdur. Üçüncü taraf videoların
-altyazısını otomatik edinmek ise video sahipliği, subtitle türü, dil, rate
-limit, IP/cookie davranışı ve upstream değişikliklerinden etkilenir. Bu yüzden
-LLM mimarisinden önce provider başarısı ölçülmelidir.
+Fetching playlist metadata is relatively stable and cheap. Automatically
+acquiring captions for third-party videos is affected by video ownership,
+subtitle type, language, rate limits, IP/cookie behaviour and upstream changes.
+That is why provider success had to be measured before the LLM architecture.
 
-## 2. Önerilen adapter zinciri
+## 2. The adapter chain
 
-1. **Cache/import:** Daha önce aynı transcript hash'i alınmışsa dış çağrı yok.
-2. **Official captions adapter:** Yetki ve sahiplik kapsamına uyan videolarda
-   resmi yol. Üçüncü taraf genel videolar için çalışacağı varsayılmaz.
-3. **Direct adapter A/B:** `youtube-transcript-api` ile subtitle-only `yt-dlp`
-   adayları spike'ta aynı koşullarda ölçülür; sıra önceden sabitlenmez.
-4. **Browser/manual import:** Token-gated veya private kullanıcı akışında
-   kullanıcı tetikli transcript-panel capture/import.
-5. **Hosted transcript adapter:** Yalnız 1.000-10.000 video ölçeğinde ölçülmüş
-   operasyon ihtiyacı varsa opsiyonel. Ölçek eşiği kararı (2026-07-16): şahsi/
-   küçük işler direct adapter'larla, büyük/müşteri işleri hosted API veya
-   ücretli residential proxy ile —
-   bkz. [acquisition-and-scale-strategy.md §6b](acquisition-and-scale-strategy.md).
-6. **Opt-in ASR:** Altyazı yoksa `needs_transcript`. Ses indirip
-   Whisper benzeri ASR çalıştırmak maliyet ve hukuki/operasyonel risk nedeniyle
-   otomatik varsayılan değildir.
+1. **Cache/import:** if the same transcript hash was fetched before, there is no
+   external call.
+2. **Official captions adapter:** the official path for videos within our
+   authorization and ownership scope. It is not assumed to work for general
+   third-party videos.
+3. **Direct adapter A/B:** measured in the spike under identical conditions and
+   now fixed — **A = `youtube-transcript-api`, B = subtitle-only `yt-dlp`**
+   (ADR-0002; the deciding factor was ban surface, not speed).
+4. **Browser/manual import:** user-triggered transcript-panel capture/import for
+   token-gated or private user flows. Deferred; see ADR-0004.
+5. **Hosted transcript adapter:** optional, and only at 1,000–10,000-video scale
+   with a measured operational need. Scale-threshold decision (2026-07-16):
+   personal/small jobs use the direct adapters, large/client jobs use a hosted
+   API or a paid residential proxy — see
+   [acquisition-and-scale-strategy.md §6b](acquisition-and-scale-strategy.md).
+6. **Opt-in ASR:** if there are no captions, the video becomes
+   `needs_transcript`. Downloading audio and running Whisper-style ASR is not an
+   automatic default, because of cost and legal/operational risk.
 
-Bir provider'ın "bulamadı" sonucu ile geçici ağ/rate-limit/parse hatası aynı
-sayılmaz. Zincir yalnız sınıflandırılmış sonuçlara göre ilerler.
+A provider's "not found" result is never treated the same as a transient
+network/rate-limit/parse error. The chain advances only on classified results.
 
-## 3. Provider protokolü
+## 3. The provider protocol
 
 ```python
 class TranscriptProvider(Protocol):
@@ -41,126 +45,133 @@ class TranscriptProvider(Protocol):
     ) -> TranscriptResult: ...
 ```
 
-`TranscriptResult` en az şunları taşır:
+`TranscriptResult` carries at least:
 
 - `status`: `found | not_found | retryable_error | terminal_error`
 - `provider`
-- `language` ve mümkünse source language
+- `language`, and the source language where possible
 - `is_generated`
 - `segments[]`: `start_ms`, `duration_ms`, `text`
 - `retrieved_at`
-- `provider_metadata` (redacted ve boyut sınırlı)
-- normalize metinden `transcript_hash`
+- `provider_metadata` (redacted and size-bounded)
+- `transcript_hash`, over the normalized text
 
-Adapter exception'ları dışarı sızdırmak yerine ortak hata taksonomisine çevrilir:
-`rate_limited`, `blocked`, `auth_required`, `not_available`, `parse_changed`,
-`network`, `unknown`.
+Rather than leaking adapter exceptions outward, they are mapped to a shared error
+taxonomy: `rate_limited`, `blocked`, `auth_required`, `not_available`,
+`parse_changed`, `network`, `unknown`.
 
-## 4. Güvenli varsayılanlar
+## 4. Safe defaults
 
-- Cookie/proxy kullanımı MVP varsayılanı değildir.
-- Kullanıcı hesabı cookie'si merkezi servise sessizce bağlanmaz.
-- Browser companion cookie veya credential göndermez; yalnız ID/segment yollar.
-- Video/audio indirme yalnız açık opt-in ile yapılır.
-- Ham provider cevabı sınırsız loglanmaz.
-- Exponential backoff + jitter ve provider bazlı circuit-breaker uygulanır.
-- Aynı videoya paralel provider çağrısı yapılmaz; job lease'i tek sahip yaratır.
-- Kullanım koşulları ve erişim politikası kararı deploy öncesi kayda geçirilir.
+- Cookie/proxy use is not an MVP default.
+- A user account's cookie is never silently wired into a central service.
+- The browser companion sends no cookie or credential; only IDs/segments.
+- Video/audio download happens only with an explicit opt-in.
+- Raw provider responses are not logged without bound.
+- Exponential backoff with jitter and a per-provider circuit breaker apply.
+- No parallel provider calls against the same video; the job lease creates a
+  single owner.
+- The terms-of-use and access-policy decision is recorded before deploy.
 
-## 5. 30 videoluk spike
+## 5. The 30-video spike
 
-Temsilî küme bilinçli seçilir:
+The representative set was chosen deliberately:
 
-- manual ve auto transcript;
-- Türkçe, İngilizce ve çok dilli;
-- transcript kapalı/yok;
-- kısa, uzun ve canlı yayın kaydı;
-- farklı yaş ve popülerlik;
-- mümkünse sahip olunan ve üçüncü taraf videolar.
+- manual and auto transcripts;
+- Turkish, English and multilingual;
+- transcripts disabled/absent;
+- short, long, and a live-stream recording;
+- varying age and popularity;
+- owned and third-party videos where possible.
 
-Her videoda `youtube-transcript-api` ve subtitle-only `yt-dlp` bağımsız denenir.
-Problemli küçük alt kümede browser capture ayrıca ölçülür. Ölçümler:
+Each video was tried independently against `youtube-transcript-api` and
+subtitle-only `yt-dlp`. Measurements:
 
-- başarı ve doğru `not_found` oranı;
-- dil/manual-auto doğruluğu;
-- segment/timestamp bütünlüğü;
-- median/p95 süre;
-- retry sonrası başarı;
-- istek sayısı ve rate-limit/block belirtileri;
-- normalize metin eşdeğerliği;
-- upstream hata sınıfı.
+- success and correct `not_found` rate;
+- language and manual/auto accuracy;
+- segment/timestamp integrity;
+- median/p95 duration;
+- success after retry;
+- request count and rate-limit/block signals;
+- normalized text equivalence;
+- upstream error class.
 
-### Geçiş kriteri
+### Entry criteria
 
-Unofficial yol ancak şu koşullarla MVP'ye girer:
+The unofficial path could enter the MVP only if:
 
-- örnek kümede kabul edilen başarı eşiği belgelenmiş;
-- `not_found` ile geçici hata ayrılabiliyor;
-- rate-limit davranışı bounded retry ile yönetilebilir;
-- video indirmeden timestamp'li transcript alınabiliyor;
-- kullanım riski kullanıcı tarafından açıkça kabul edilmiş.
+- an accepted success threshold on the sample set is documented;
+- `not_found` is distinguishable from a transient error;
+- rate-limit behaviour is manageable with bounded retry;
+- a timestamped transcript can be obtained without downloading the video;
+- the usage risk is explicitly accepted by the user.
 
-Sayısal eşikler spike başlamadan `research/transcript-spike-plan.md` içinde
-dondurulmalıdır; sonuç görüldükten sonra hedef değiştirilmez.
+The numeric thresholds were frozen in `research/transcript-spike-plan.md` before
+the spike started, and the target was not moved after the results came in. All
+criteria were met; see ADR-0002.
 
-## 6. Karar seçenekleri
+## 6. Decision options
 
-- **A — Unofficial kabul:** iki direct adapter ölçülen sırayla; browser recovery
-  ve ASR opt-in.
-- **B — Official/manual only:** sahip olunan videolar ve manuel transcript
-  importu; üçüncü taraf otomasyon yok.
-- **C — Hibrit allowlist:** yalnız açıkça seçilmiş playlist/video kaynaklarında
-  unofficial adapter.
+- **A — Accept unofficial:** the two direct adapters in the measured order;
+  browser recovery and ASR opt-in.
+- **B — Official/manual only:** owned videos and manual transcript import; no
+  third-party automation.
+- **C — Hybrid allowlist:** unofficial adapters only on explicitly chosen
+  playlist/video sources.
 
-Varsayılan öneri spike sonuçlarına bağlı **C**, kullanım tatmin ediciyse **A**'ya
-genişletmektir.
+The original default recommendation was **C**, widening to **A** if usage proved
+satisfactory. **Decided (2026-07-16): A**, directly. Option C's allowlist bounds
+the *breadth* of access, but the risk the spike actually measured is *rate*, and
+rate is already governed by pacing, the circuit breaker and the provider order.
+The allowlist would have slowed the operator without slowing the traffic. See
+ADR-0002 for the full rationale and for what A does not license.
 
-Detaylı seçenek ve 100/1.000/10.000 ölçek politikası için
-[acquisition-and-scale-strategy.md](acquisition-and-scale-strategy.md) esas
-alınır.
+For the detailed options and the 100/1,000/10,000 scale policy, refer to
+[acquisition-and-scale-strategy.md](acquisition-and-scale-strategy.md).
 
-## 7. Blok olayı ve doğrulanmış teşhis (2026-07-16)
+## 7. The block incident and its verified diagnosis (2026-07-16)
 
-İlk spike koşusu 18 başarılı transcript'ten sonra bloklandı; yt-dlp aynı IP'den
-ilk çağrıda 429 aldı. Teşhis **ölçümle** kapatıldı.
+The first spike run was blocked after 18 successful transcripts; yt-dlp took a
+429 on its first call from the same IP. The diagnosis was closed **by
+measurement**.
 
-**Bulgu: bu kalıcı bir fingerprint/BotGuard tespiti değildi.** Aynı gün,
-kodda hiçbir değişiklik yapılmadan varsayılan web client yeniden çalıştı
-(`youtube-transcript-api` 884 segment / 1.59 s; `yt-dlp` json3 / 2.6 s).
-Fingerprint teşhisi doğru olsaydı varsayılan client'ın çalışmaması gerekirdi.
-Yaşanan şey **süreye bağlı rate/guest-session soft bloğu** idi ve kendiliğinden
-düştü. Belirleyici değişkenler IP ve **ritim**ti.
+**Finding: this was not a persistent fingerprint/BotGuard detection.** The same
+day, with no code change at all, the default web client worked again
+(`youtube-transcript-api`: 884 segments / 1.59 s; `yt-dlp`: json3 / 2.6 s). Had
+the fingerprint diagnosis been right, the default client would have stayed
+broken. What actually happened was a **time-based rate/guest-session soft block**
+that lifted on its own. The deciding variables were the IP and the **rhythm**.
 
-Bu, yaygın "BotGuard/PoW yüzünden IP'nin önemi kalmadı" iddiasının bu vaka
-için geçerli olmadığı anlamına gelir. PO token ayrı bir risktir ve
-`PoTokenRequired`/403 olarak ayrı sınıflandırılır; IP 429 ile karıştırılmaz.
+This means the common claim that "BotGuard/PoW makes the IP irrelevant" does not
+hold for this case. A PO token is a separate risk, classified separately as
+`PoTokenRequired`/403; it is never conflated with an IP 429.
 
-Bloğu tetikleyen bizim davranışımızdı:
+Our own behaviour triggered the block:
 
-- 30 video × 2 provider = 60 job, her video için iki provider birden çağrıldı;
-- yt-dlp her job'da 2 subprocess açıyordu (önce manual, sonra auto), her biri
-  tam player extraction yapıyordu;
-- nominal "6 saniyede bir istek" modeli sahada ~4 katı HTTP trafiğine denk
-  geldi, çünkü 6 saniye *job'lar arası* idi, *istekler arası* değil.
+- 30 videos × 2 providers = 60 jobs, with both providers called for every video;
+- yt-dlp opened 2 subprocesses per job (manual first, then auto), each doing a
+  full player extraction;
+- the nominal "one request every 6 seconds" model amounted to roughly 4× that
+  HTTP traffic in the field, because the 6 seconds sat *between jobs*, not
+  *between requests*.
 
-Harness'te concurrency **yoktu**; "hepsi birden koştu" görüntüsü, cooldown
-tükenince kalan job'ları adapter'ı hiç çağırmadan tamamlanmış işaretleyen
-yalancı sayaçtı.
+There was **no concurrency** in the harness; the "everything ran at once"
+appearance was a false counter that, once the cooldown was exhausted, marked the
+remaining jobs complete without ever calling the adapter.
 
-Alınan önlemler: provider başına tek çağrı (API primary / yt-dlp fallback),
-yt-dlp'de tek subprocess, `client=tv` + `skip=translated_subs`, batch başına tek
-uzun ömürlü session, sabit aralık yerine jitter, ve in-process cooldown yerine
-checkpoint + `retry_at`.
+The measures taken: a single call per provider (API primary / yt-dlp fallback), a
+single subprocess in yt-dlp, `client=tv` + `skip=translated_subs`, one
+long-lived session per batch, jitter instead of a fixed interval, and a
+checkpoint plus `retry_at` instead of an in-process cooldown.
 
-### Ölçülen extractor ayarları
+### Measured extractor settings
 
-`--extractor-args "youtube:client=tv"` varsayılan client ile **birebir aynı**
-çıktıyı verdi (1767 event, 33.632 karakter, aynı timestamp'ler). Ban kırıcı
-değil; JS challenge yüzeyini daralttığı için ucuz sertleştirme olarak kalıcı
-açıldı. `client=android` denenmedi: güncel PO-token matrisinde token istiyor,
-`tv` daha temiz seçim.
+`--extractor-args "youtube:client=tv"` produced output **byte-identical** to the
+default client (1767 events, 33,632 characters, the same timestamps). It is not a
+ban-breaker; it was enabled permanently as cheap hardening, because it narrows
+the JS challenge surface. `client=android` was not tried: the current PO-token
+matrix requires a token for it, so `tv` is the cleaner choice.
 
-Bilinen kırılganlık uyarıları (şu an bloklayıcı değil): yt-dlp "no supported
-JavaScript runtime (deno)" ve "no impersonate target" uyarısı veriyor. `deno`
-ve `curl_cffi` kurmak ileriye dönük ucuz sigortadır; blok geri gelirse ilk
-bakılacak kaldıraçlar bunlardır.
+Known fragility warnings (not blocking today): yt-dlp reports "no supported
+JavaScript runtime (deno)" and "no impersonate target". Installing `deno` and
+`curl_cffi` is cheap forward insurance; they are the first levers to reach for if
+the block returns.

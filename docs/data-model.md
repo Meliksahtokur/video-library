@@ -1,67 +1,70 @@
-# Minimum Veri Modeli
+# Minimum Data Model
 
-## Tablolar
+## Tables
 
 ### `playlists`
 
-YouTube playlist kimliği, başlık, aktiflik, son sync cursor/zamanı ve kaynak
-ayarları. `source_type` (`playlist | channel | link_list`) kaynak türünü
-ayırır; kanal kaynağı uploads playlist'i (`UU...`) olarak bu tabloya normalize
-edilir, ayrı kanal tablosu yoktur. Secret/cookie saklamaz.
+YouTube playlist identity, title, active flag, last sync cursor/time and source
+settings. `source_type` (`playlist | channel | link_list`) distinguishes the
+source kind; a channel source is normalized into this table as its uploads
+playlist (`UU...`), so there is no separate channel table. Stores no
+secrets/cookies.
 
 ### `videos`
 
-`youtube_video_id` unique; başlık, kanal, yayın zamanı, süre, erişilebilirlik ve
-işleme durumu. Playlistten bağımsız kanonik video kaydıdır.
+`youtube_video_id` unique; title, channel, publish time, duration, accessibility
+and processing state. The canonical video record, independent of any playlist.
 
 ### `playlist_videos`
 
-Many-to-many üyelik. `(playlist_id, video_id)` unique; `position`, ilk/son
-görülme zamanı ve `present | removed` durumu taşır. Silinen membership geçmişi
-korunur.
+Many-to-many membership. `(playlist_id, video_id)` unique; carries `position`,
+first/last seen times and a `present | removed` state. The history of a removed
+membership is preserved.
 
 ### `transcripts`
 
-Video, provider, dil, manual/generated, segment JSON veya normalize child
-segmentleri, transcript hash, provider metadata ve alınma zamanı. Aynı anlamlı
-transcript tekrar enrichment başlatmamalıdır.
+Video, provider, language, manual/generated, segment JSON or normalized child
+segments, transcript hash, provider metadata and retrieval time. A semantically
+identical transcript must not trigger enrichment again.
 
 ### `artifacts`
 
-Özet, sınıflandırma ve ileride chunk özetlerini saklar. Zorunlu provenance:
-`artifact_type`, `input_hash`, `model`, `provider`, `prompt_version`,
-`schema_version`, `taxonomy_version`, çıktı JSON, token/maliyet ve timestamps.
+Stores summaries, classifications and, later, chunk summaries. Mandatory
+provenance: `artifact_type`, `input_hash`, `model`, `provider`,
+`prompt_version`, `schema_version`, `taxonomy_version`, the output JSON,
+token/cost and timestamps.
 
 ### `taxonomy_nodes`
 
-Eksen, değişmez ID, parent, slug, ad, açıklama, aktiflik ve sürüm bilgisi.
+Axis, immutable ID, parent, slug, name, description, active flag and version.
 
 ### `video_taxonomy`
 
-Video-artifact-node ilişkisi, güven ve evidence timestamp'leri. Aynı artifact ve
-node için duplicate oluşmaz.
+The video–artifact–node relation, with confidence and evidence timestamps. No
+duplicate for the same artifact and node.
 
 ### `taxonomy_proposals`
 
-LLM'in doğrudan kategori açmadan bıraktığı toplu review kuyruğu.
+The batch review queue where the LLM leaves what it could not classify, instead
+of creating a category directly.
 
 ### `jobs`
 
-`job_type`, subject, state, attempt, max attempts, `retry_at`, lease owner/expiry,
-input hash, hata sınıfı ve bounded hata özeti. İş sonucu ile state geçişi aynı
-transaction sınırında kapanır.
+`job_type`, subject, state, attempt, max attempts, `retry_at`, lease
+owner/expiry, input hash, error class and a bounded error summary. The job result
+and the state transition close within the same transaction boundary.
 
 ### `sync_runs`
 
-Playlist taramasının başlangıç/bitiş zamanı; görülen, eklenen, kaldırılan video
-sayıları; cursor ve sınıflandırılmış hata özeti.
+A source scan's start/end time; seen, added and removed video counts; the cursor
+and a classified error summary.
 
-### İleride `chunks`
+### Later: `chunks`
 
-Full-text/vector arama değer kanıtladıktan sonra eklenir. Başlangıçta transcript
-ve artifact JSON üstünden basit arama yeterlidir.
+Added once full-text/vector search proves its value. Simple search over the
+transcript and artifact JSON is enough to begin with.
 
-## Önemli constraint'ler
+## Key constraints
 
 ```text
 videos                  UNIQUE (youtube_video_id)
@@ -74,6 +77,7 @@ taxonomy_proposals      UNIQUE (taxonomy_version, axis, parent_id,
                                 normalized_name)
 ```
 
-Aktif job uniqueness partial index veya ayrı dedup key ile uygulanır. Çok worker
-ihtiyacı doğarsa correctness kod içi "önce var mı?" kontrolünden değil Postgres
-constraint ve transaction'larından gelmelidir.
+Active-job uniqueness is enforced with a partial index or a separate dedup key.
+If multiple workers become necessary, correctness must come from Postgres
+constraints and transactions — never from an in-code "does it already exist?"
+check.

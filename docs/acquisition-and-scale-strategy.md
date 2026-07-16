@@ -1,99 +1,99 @@
-# Acquisition ve Ölçek Stratejisi
+# Acquisition and Scale Strategy
 
-Bu doküman playlist/video keşfi ile transcript edinmeyi ayrı problemler olarak
-ele alır. Bir yöntemin playlist listesi verebilmesi, üçüncü taraf transcript
-indirebildiği anlamına gelmez.
+This document treats playlist/video discovery and transcript acquisition as
+separate problems. That a method can list a playlist does not mean it can
+download a third-party transcript.
 
-## 1. Discovery seçenekleri
+## 1. Discovery options
 
 ### YouTube Data API
 
-Public/custom playlistler için en kararlı metadata yoludur.
-`playlistItems.list` çağrısı 1 kota birimi ve sayfa başına en fazla 50 öğedir.
-Varsayılan toplam kota 10.000 birim/gündür. Public veri API key ile, private
-kullanıcı verisi OAuth ile alınır.
+The most stable metadata path for public/custom playlists. A
+`playlistItems.list` call costs 1 quota unit and returns at most 50 items per
+page. The default total quota is 10,000 units/day. Public data is read with an
+API key, private user data with OAuth.
 
-Kaynaklar:
+Sources:
 
 - https://developers.google.com/youtube/v3/docs/playlistItems/list
 - https://developers.google.com/youtube/v3/getting-started#quota
 
-Sınırlar:
+Limits:
 
-- `Watch Later` öğeleri API'den alınamaz.
-- Private playlist OAuth kurulumu ve token yaşam döngüsü gerektirir.
-- Captions API discovery API'sinden farklı permission/kota yüzeyidir.
+- `Watch Later` items cannot be read through the API.
+- Private playlists require an OAuth setup and token lifecycle.
+- The Captions API is a different permission/quota surface than the discovery
+  API.
 
 ### `yt-dlp --flat-playlist`
 
-API key istemeden playlist/video ID ve temel metadata çıkarabilir. Resmi API
-adapter'ına fallback olabilir. Avantajı tek dependency ile YouTube extractor
-ekosisteminden yararlanması; riski undocumented web/Innertube davranışına ve
-upstream değişikliklerine bağlı olmasıdır.
+Can extract playlist/video IDs and basic metadata without an API key. It can act
+as a fallback to the official API adapter. Its advantage is that a single
+dependency buys the whole YouTube extractor ecosystem; its risk is that it
+depends on undocumented web/Innertube behaviour and upstream changes.
 
-### Browser extension / manuel import
+### Browser extension / manual import
 
-Watch Later, private akış veya tekil video için en iyi kişisel giriş kapısıdır.
-Extension yalnız video ID/URL gönderebilir; transcripti de elde edebiliyorsa
-aynı istekte segmentleri iletebilir.
+The best personal entry point for Watch Later, a private flow, or a single video.
+The extension may send only the video ID/URL; if it can also obtain the
+transcript, it can deliver the segments in the same request.
 
-## 2. Transcript seçenekleri
+## 2. Transcript options
 
-| Yöntem | Otomasyon | Bulk | Güçlü yanı | Temel risk | Önerilen rol |
+| Method | Automation | Bulk | Strength | Core risk | Suggested role |
 |---|---:|---:|---|---|---|
-| Official Captions API | yüksek | düşük | resmi kontrat | download için video edit izni, 200 kota | yalnız sahip olunan video |
-| `youtube-transcript-api` | yüksek | orta | hafif, timestamp, manual/auto | undocumented API, IP/block, PO token | direct adapter adayı |
-| `yt-dlp` subtitle-only | yüksek | orta | geniş extractor, çok dil, playlist | ağır dependency, block/PO token | direct adapter adayı/fallback |
-| Kendi `captionTracks` adapter'ımız | yüksek | orta | en küçük kontrol yüzeyi | bakım yükü ve kırılganlık bize ait | spike/research, ilk tercih değil |
-| Browser extension DOM | kullanıcı tetikli | düşük | gerçek tarayıcı/UI, token-gated durumda işe yarayabilir | DOM drift, unattended değil | recovery + Add to Library |
-| Headless browser | yüksek | düşük/orta | UI/session davranışı | ağır, selector/cookie kırılganlığı | ana yol değil |
-| Hosted transcript API | yüksek | yüksek | IP/anti-block operasyonunu vendor taşır | maliyet, vendor lock-in, veri/politika | 1k-10k opsiyonel adapter |
-| Audio + local/cloud ASR | yüksek | yüksek* | caption olmayan videoyu kapsar | medya erişimi, maliyet, süre | açık opt-in son çare |
+| Official Captions API | high | low | an official contract | download needs video-edit permission, 200 quota | owned videos only |
+| `youtube-transcript-api` | high | medium | light, timestamps, manual/auto | undocumented API, IP/block, PO token | direct adapter candidate |
+| `yt-dlp` subtitle-only | high | medium | broad extractors, many languages, playlists | heavy dependency, block/PO token | direct adapter candidate/fallback |
+| Our own `captionTracks` adapter | high | medium | the smallest control surface | the maintenance burden and fragility are ours | spike/research, not a first choice |
+| Browser extension DOM | user-triggered | low | a real browser/UI; can work when token-gated | DOM drift, not unattended | recovery + Add to Library |
+| Headless browser | high | low/medium | UI/session behaviour | heavy, selector/cookie fragility | not the main path |
+| Hosted transcript API | high | high | the vendor carries the IP/anti-block operation | cost, vendor lock-in, data/policy | optional adapter at 1k–10k |
+| Audio + local/cloud ASR | high | high* | covers videos with no captions | media access, cost, duration | explicit opt-in, last resort |
 
-`*` ASR ölçeği transcript fetch ölçeği değildir; ses edinme ve compute ayrı
-darboğazlardır.
+`*` ASR scale is not transcript-fetch scale; audio acquisition and compute are
+separate bottlenecks.
 
-Official captions referansı:
+Official captions reference:
 
-- `captions.list`: 50 birim ve OAuth
-- `captions.download`: 200 birim ve videoyu düzenleme izni
+- `captions.list`: 50 units and OAuth
+- `captions.download`: 200 units and permission to edit the video
 - https://developers.google.com/youtube/v3/docs/captions/list
 - https://developers.google.com/youtube/v3/docs/captions/download
 
-## 3. Direct HTTP gerçeği
+## 3. The direct HTTP reality
 
-`youtube-transcript-api` headless browser çalıştırmaz. Watch HTML'ini alır,
-Innertube anahtar/context bilgisini kullanarak player verisini ister,
-`captionTracks` URL'sini bulur ve transcript payload'ını doğrudan indirir.
-Bu hızlıdır fakat YouTube web client'ının undocumented yüzeyidir.
+`youtube-transcript-api` runs no headless browser. It fetches the watch HTML,
+uses the Innertube key/context to request the player data, finds the
+`captionTracks` URL and downloads the transcript payload directly. That is fast,
+but it is the YouTube web client's undocumented surface.
 
-Benzer bir akışı sıfırdan yazmak mümkündür; ilk sürümde bakım maliyeti nedeniyle
-mevcut adapter'ın arkasında tutulmalıdır. Kendi adapter'ımız ancak:
+Writing a similar flow from scratch is possible; in the first release its
+maintenance cost means it stays behind an existing adapter. We add our own
+adapter only when:
 
-- iki kütüphanenin aynı hata yüzeyinde başarısız olduğu;
-- farklı client/context ile anlamlı başarı kazancı ölçüldüğü;
-- fixture ve canlı contract testleri yazılabildiği
+- both libraries fail on the same error surface;
+- a meaningful success gain from a different client/context has been measured;
+- fixtures and live contract tests can be written.
 
-durumda eklenir.
+## 4. `yt-dlp` concurrency, explained
 
-## 4. `yt-dlp` concurrency açıklaması
+`yt-dlp` can select several subtitle languages in a single run:
+`--sub-langs "tr,en.*,de"` or `--sub-langs all`. `--write-subs` and
+`--write-auto-subs` control the manual/auto tracks; `--skip-download` prevents
+the media file from being downloaded.
 
-`yt-dlp` bir çalıştırmada birden fazla subtitle dili seçebilir:
-`--sub-langs "tr,en.*,de"` veya `--sub-langs all`. `--write-subs` ve
-`--write-auto-subs` manual/auto track'leri kontrol eder; `--skip-download`
-medya dosyasını indirmez.
+That `--concurrent-fragments` defaults to `1` is not a limit on subtitles or on
+the number of playlist videos; it is for DASH/HLS media fragments. Within a
+single CLI process, high-level video/subtitle work generally stays serial. The
+application may add parallelism with a worker pool, but concurrency toward the
+YouTube origin is never raised without measurement.
 
-`--concurrent-fragments` değerinin varsayılan `1` olması subtitle veya playlist
-video sayısı limiti değildir; DASH/HLS medya fragmentleri içindir. Tek CLI
-processinde yüksek seviyeli video/subtitle işleri genellikle seri kalır.
-Uygulama worker pool ile paralellik ekleyebilir, fakat YouTube originine giden
-concurrency ölçülmeden artırılmaz.
+Official option reference: https://github.com/yt-dlp/yt-dlp
 
-Resmi seçenek referansı: https://github.com/yt-dlp/yt-dlp
+## 5. Browser companion design
 
-## 5. Browser companion tasarımı
-
-Headless bot yerine küçük Manifest V3 extension önerilir:
+Instead of a headless bot, a small Manifest V3 extension is proposed:
 
 ```text
 YouTube watch page
@@ -101,91 +101,90 @@ YouTube watch page
       +--> Add to Library: video_id + canonical URL
       |
       +--> Capture Transcript:
-              1. player caption data varsa kullan
-              2. transcript panelini aç
-              3. virtualized segmentleri scroll/read
-              4. timestamp segmentlerini localhost'a gönder
+              1. use the player caption data if present
+              2. open the transcript panel
+              3. scroll/read the virtualized segments
+              4. send the timestamp segments to localhost
 ```
 
-Local servis:
+The local service:
 
-- yalnız `127.0.0.1` dinler;
-- pairing token ister;
-- origin allowlist ve boyut sınırı uygular;
-- ham cookie kabul etmez;
-- importu normal `transcript_pending/ready` pipeline'ına sokar.
+- listens on `127.0.0.1` only;
+- requires a pairing token;
+- enforces an origin allowlist and a size limit;
+- accepts no raw cookies;
+- feeds the import into the normal `transcript_pending/ready` pipeline.
 
-Bu desenin açık kaynak örneği:
-https://github.com/yniijia/SubtideX
+An open-source example of this pattern: https://github.com/yniijia/SubtideX
 
-## 6. Hosted API ve MCP ayrımı
+## 6. Hosted API vs MCP
 
-MCP bir erişim sağlayıcısı değil, araç kontratıdır. Bir MCP server
-`get_transcript(video_id)` sunabilir; arkasında yine direct adapter, hosted API
-veya ASR vardır. Ölçek ve block sorununu MCP çözmez.
+MCP is a tool contract, not an access provider. An MCP server can expose
+`get_transcript(video_id)`, but behind it there is still a direct adapter, a
+hosted API or ASR. MCP solves neither the scale nor the blocking problem.
 
-Hosted transcript hizmetleri 10.000 videoluk tek seferlik veya periyodik batch
-için değerlendirilebilir. Değerlendirme kriterleri:
+Hosted transcript services may be evaluated for a one-off or periodic
+10,000-video batch. Evaluation criteria:
 
-- manual/auto transcript ve dil seçimi;
-- timestamp segmentleri;
-- playlist/batch endpoint'i;
-- async job/webhook;
-- rate limit ve retry header'ları;
-- hata taksonomisi;
-- veri saklama/retention;
-- fiyat ve başarısız isteğin ücretlendirilmesi;
-- export ve vendor değiştirme kolaylığı.
+- manual/auto transcripts and language selection;
+- timestamp segments;
+- a playlist/batch endpoint;
+- async jobs/webhooks;
+- rate limit and retry headers;
+- an error taxonomy;
+- data storage/retention;
+- price, and whether failed requests are billed;
+- export and the ease of switching vendors.
 
-`youtube-transcript-api` projesi hosted alternatif olarak SerpAPI,
-TranscriptAPI, Supadata ve DumplingAI bağlantıları listeler; bunlar henüz bu
-proje tarafından doğrulanmış veya seçilmiş değildir.
+The `youtube-transcript-api` project lists SerpAPI, TranscriptAPI, Supadata and
+DumplingAI as hosted alternatives; none of these has been verified or chosen by
+this project yet.
 
-## 6b. Karar — ölçek eşiği stratejisi (2026-07-16, mutabık)
+## 6b. Decision — the scale-threshold strategy (2026-07-16, agreed)
 
-DIY vs dış servis sorusu "ya/ya da" değil **"önce/sonra"** olarak kapatıldı:
+The DIY-versus-external-service question was closed as **"first/then"**, not
+"either/or":
 
-- **Şahsi ve küçük işler (≈30–500 video, ev/residential IP):**
-  `yt-dlp` / `youtube-transcript-api` direct adapter'ları, bounded ardışık
-  çekim + backoff. Araç maliyeti sıfır; bakım `pip install -U` + adapter
-  testleri. Block'un asıl tetiği araç değil IP türüdür: datacenter IP'leri
-  sert bloklanır, ev IP'si ölçülü ardışık yüke çok daha toleranslıdır
-  (Faz 0B spike bunu ölçer).
-- **Büyük/müşteri işleri (binlerce video, sunucudan, teslim tarihi var):**
-  operasyon dışarı alınır — iki eşdeğer yol:
-  (a) **hosted transcript API** `TranscriptProvider` protokolüne adapter
-  olarak takılır (§2 tablosundaki "Hosted transcript API" satırı);
-  (b) direct adapter'lar **ücretli residential proxy / IP rotation servisi**
-  arkasında çalıştırılır. Satın alınan şey ucuzluk değil öngörülebilirliktir:
-  ban riski ve anti-block bakımı vendor'a devredilir.
-- **Sıfırdan custom scraper yazılmaz.** `yt-dlp` zaten topluluk bakımlı
-  custom scraper'dır (Innertube değişikliklerine günler içinde yama); aynı
-  yarışı tek başına koşmak her senaryoda zaman-para kaybıdır. Kendi
-  `captionTracks` adapter'ımız yalnız §3'teki dar koşullarda gündeme gelir.
+- **Personal and small jobs (≈30–500 videos, home/residential IP):** the
+  `yt-dlp` / `youtube-transcript-api` direct adapters, with bounded sequential
+  fetching plus backoff. Tool cost is zero; maintenance is `pip install -U` plus
+  adapter tests. The real trigger for a block is not the tool but the IP type:
+  datacenter IPs are blocked hard, while a home IP tolerates a measured
+  sequential load far better (the Phase 0B spike measures this).
+- **Large/client jobs (thousands of videos, from a server, with a deadline):**
+  the operation is outsourced, by either of two equivalent routes:
+  (a) a **hosted transcript API** plugged in as an adapter behind the
+  `TranscriptProvider` protocol (the "Hosted transcript API" row in §2);
+  (b) the direct adapters run behind a **paid residential proxy / IP rotation
+  service**. What is bought is not cheapness but predictability: the ban risk and
+  the anti-block maintenance move to the vendor.
+- **No custom scraper is written from scratch.** `yt-dlp` already *is* a
+  community-maintained custom scraper (patched for Innertube changes within
+  days); running that race alone is a loss of time and money in every scenario.
+  Our own `captionTracks` adapter comes up only under the narrow conditions in §3.
 
-Fiyat taraması (2026-07 doğrulandı; sürümler değişir, sipariş öncesi tekrar
-bakılır):
+Price survey (verified 2026-07; plans change, so check again before ordering):
 
-| Sağlayıcı | Giriş planı | ~1.000 video maliyeti |
+| Provider | Entry plan | ~1,000-video cost |
 |---|---|---|
-| TranscriptAPI | $5/ay (1K kredi) | ~$1.5–2.5 |
-| Supadata | $17/ay (3K), $47/ay (30K) | ~$1.6–5.7 |
-| youtube-transcript.io | $9/ay | düşük; hafif özellik seti |
-| SearchAPI | $40/ay (~5K arama) | ~$8 — bu iş için pahalı |
+| TranscriptAPI | $5/mo (1K credits) | ~$1.5–2.5 |
+| Supadata | $17/mo (3K), $47/mo (30K) | ~$1.6–5.7 |
+| youtube-transcript.io | $9/mo | low; light feature set |
+| SearchAPI | $40/mo (~5K searches) | ~$8 — expensive for this job |
 
-Maliyet gerçeği: tipik müşteri işinde (500–2.000 videoluk kanal) transcript
-edinme $1–12 iken aynı işin LLM özetleme maliyeti $30–150 aralığındadır;
-transcript katmanı toplam maliyetin **%1–5'idir**. Bütçe planında darboğaz
-LLM tarafındadır, edinme tarafı değil.
+The cost reality: on a typical client job (a 500–2,000-video channel), transcript
+acquisition costs $1–12 while LLM summarization of the same job costs $30–150.
+The transcript layer is **1–5%** of the total. In budget planning the bottleneck
+is the LLM side, not acquisition.
 
-Riskler: hosted transcript API'ler de aynı gri-alan scraping'ini yapar ve
-kapanabilir — adapter zinciri bu yüzden tek vendor'a bağlanmaz; scrape
-edilmiş verinin müşteriye tesliminin hukuki tarafı araçtan bağımsız olarak iş
-sözleşmesinde ele alınır.
+Risks: hosted transcript APIs do the same grey-area scraping and can shut down —
+which is why the adapter chain is never tied to a single vendor. The legal side
+of delivering scraped data to a client is handled in the engagement contract,
+independently of the tool.
 
-## 7. Ölçek planı
+## 7. The scale plan
 
-### 100 video
+### 100 videos
 
 ```text
 single sync -> single transcript worker -> single enrichment worker
@@ -193,22 +192,22 @@ single sync -> single transcript worker -> single enrichment worker
 
 - Concurrency 1.
 - Local/home IP.
-- Cache ve idempotency.
-- Hosted API yok.
+- Cache and idempotency.
+- No hosted API.
 
-### 1.000 video
+### 1,000 videos
 
 ```text
 manifest -> Postgres jobs -> bounded worker pool -> provider budgets
 ```
 
-- Önce concurrency 1 baseline; sonra 2 ve en fazla ölçülmüş 3.
-- Provider bazlı circuit breaker.
-- Retryable ve terminal hata ayrımı.
-- Başarısız videolar için browser/manual recovery listesi.
-- LLM kuyruğu transcript kuyruğundan bağımsız.
+- Concurrency 1 as the baseline first; then 2, and at most a measured 3.
+- A per-provider circuit breaker.
+- Retryable and terminal errors distinguished.
+- A browser/manual recovery list for failed videos.
+- The LLM queue is independent of the transcript queue.
 
-### 10.000 video
+### 10,000 videos
 
 ```text
 batch batches
@@ -220,31 +219,31 @@ batch batches
 checkpoint + metrics + resumable execution
 ```
 
-- 10.000 video aynı anda çağrılmaz.
-- Kaynak playlist/channel ve provider bazında batch partition yapılır.
-- Her batch durdurulabilir, yeniden başlatılabilir ve aynı sonucu üretir.
-- Başarı oranı düşerse circuit breaker batch'i durdurur; yeni IP/proxy ile
-  otomatik saldırgan retry yapılmaz.
-- Hosted provider kullanılsa bile transcript hash/provenance ortak modelde
-  saklanır; vendor değişimi enrichment'i bozmaz.
-- ASR ayrı maliyet/izin kapısından geçer.
+- 10,000 videos are never called at once.
+- Batches are partitioned per source playlist/channel and per provider.
+- Every batch is stoppable, restartable, and produces the same result.
+- If the success rate drops, the circuit breaker stops the batch; there is no
+  automatic aggressive retry from a new IP/proxy.
+- Even with a hosted provider, the transcript hash/provenance is stored in the
+  shared model; changing vendors does not break enrichment.
+- ASR passes a separate cost/permission gate.
 
-## 8. Seçim algoritması
+## 8. The selection algorithm
 
-Provider sırası hard-code edilmez:
+The provider order is not hard-coded:
 
 ```text
 policy = language + source + scale_tier + last_provider_health
 
 cache hit                         -> return
-owned video + official available -> official
-direct provider primary          -> try
-classified fallback condition    -> direct provider secondary
-interactive recovery allowed     -> browser/manual request
+owned video + official available  -> official
+direct provider primary           -> try
+classified fallback condition     -> direct provider secondary
+interactive recovery allowed      -> browser/manual request
 explicit ASR opt-in               -> ASR
 otherwise                         -> needs_transcript
 ```
 
-Provider sağlığı 5-10 son istekle değil, bounded pencere ve minimum örnek
-sayısıyla değerlendirilir. Kişisel kullanımda ani otomatik provider flip yerine
-operator-visible öneri tercih edilir.
+Provider health is judged over a bounded window with a minimum sample count, not
+from the last 5–10 requests. For personal use, an operator-visible suggestion is
+preferred over a sudden automatic provider flip.

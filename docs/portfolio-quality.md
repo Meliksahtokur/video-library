@@ -1,56 +1,55 @@
-# Portfolio ve Ürün Kalitesi Standardı
+# Portfolio and Product Quality Standard
 
-Bu proje kişisel araç olsa da public profilde ciddi bir mühendislik işi olarak
-görünmelidir. "Çalışan demo" tek başına yeterli değildir; kararların ve
-trade-off'ların kanıtı görünür olmalıdır.
+Although this project is a personal tool, on a public profile it has to read as
+serious engineering. A "working demo" is not enough on its own; the evidence
+behind the decisions and trade-offs has to be visible.
 
-## Zorunlu kalite yüzeyleri
+## Mandatory quality surfaces
 
-- Kanonik [SPEC](../SPEC.md) ve güncel ADR'ler.
-- Tek komutla local kurulum ve örnek `.env.example`.
-- Migration'lar ve demo seed'i.
-- Dış ağ gerektirmeyen unit/integration testler.
-- Ayrı opt-in canlı provider contract testleri.
-- Transcript acquisition benchmark raporu.
+- A canonical [SPEC](../SPEC.md) and current ADRs.
+- One-command local setup and a sample `.env.example`.
+- Migrations and a demo seed.
+- Unit/integration tests that need no external network.
+- Separate, opt-in live provider contract tests.
+- A transcript acquisition benchmark report.
 - CI: format, lint, type check, test, migration smoke.
-- Structured log ve basit metrics/health endpoint'i.
-- Mimari diyagram, ekran görüntüsü ve kısa demo.
-- Lisans ve third-party attribution.
-- Secret/cookie/transcript sızıntısını önleyen güvenlik notu.
+- Structured logs and a simple metrics/health endpoint.
+- An architecture diagram, a screenshot and a short demo.
+- A licence and third-party attribution.
+- A security note covering secret/cookie/transcript leakage.
 
-## Public demo verisi
+## Public demo data
 
-Repo gerçek kişisel playlist veya tam üçüncü taraf transcriptlerini içermez.
-Demo için:
+The repository contains no real personal playlist and no full third-party
+transcripts. For the demo, use:
 
-- izinli/kısa fixture metinleri;
-- sentetik transcript segmentleri;
-- yalnız video ID/URL ve ölçüm metadata'sı;
-- gerektiğinde hash/redacted hata örnekleri
+- permitted/short fixture texts;
+- synthetic transcript segments;
+- video IDs/URLs and measurement metadata only;
+- hashed/redacted error samples where needed.
 
-kullanılır.
+## Engineering signals
 
-## Mühendislik sinyalleri
+What the portfolio should specifically show:
 
-Portföyde özellikle gösterilmesi gerekenler:
+1. Provider adapter and failover design.
+2. Postgres idempotency/lease tests.
+3. LLM cache savings via the transcript hash.
+4. Taxonomy allowlist plus proposal governance.
+5. The 30-video benchmark and the provider selection ADR.
+6. The 100/1,000/10,000 scale tiers.
+7. Honest scoping of the private/Watch Later problem: the browser companion is
+   designed and deferred, not built speculatively (ADR-0004).
+8. A vector decision made on measurement, after a full-text baseline.
 
-1. Provider adapter ve failover tasarımı.
-2. Postgres idempotency/lease testleri.
-3. Transcript hash ile LLM cache tasarrufu.
-4. Taxonomy allowlist + proposal governance.
-5. 30 video benchmark ve provider seçim ADR'si.
-6. 100/1.000/10.000 ölçek kademeleri.
-7. Browser companion ile private/Watch Later probleminin temiz çözümü.
-8. Full-text baseline sonrası ölçüme dayalı vector kararı.
+## Release gate
 
-## Release kapısı
+Before a public remote is created:
 
-Public remote oluşturulmadan önce:
-
-- worktree temiz;
-- CI yerelde yeşil;
-- örnek config secret içermiyor;
-- araştırma raporlarındaki lisanslar doğrulanmış;
-- README hızlı başlangıç ve demo GIF/screenshot içeriyor;
-- bilinen sınırlamalar dürüstçe listelenmiş;
-- unofficial YouTube erişimi "resmi API" gibi sunulmuyor.
+- the worktree is clean;
+- CI is green locally;
+- the sample config contains no secret;
+- the licences in the research reports are verified;
+- the README has a quick start and a demo GIF/screenshot;
+- known limitations are listed honestly;
+- unofficial YouTube access is not presented as if it were the official API.
