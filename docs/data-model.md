@@ -5,7 +5,9 @@
 ### `playlists`
 
 YouTube playlist kimliği, başlık, aktiflik, son sync cursor/zamanı ve kaynak
-ayarları. Secret/cookie saklamaz.
+ayarları. `source_type` (`playlist | channel | link_list`) kaynak türünü
+ayırır; kanal kaynağı uploads playlist'i (`UU...`) olarak bu tabloya normalize
+edilir, ayrı kanal tablosu yoktur. Secret/cookie saklamaz.
 
 ### `videos`
 

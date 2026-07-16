@@ -1,8 +1,11 @@
 # Video Library
 
-Seçili YouTube oynatma listelerini izleyen; altyazıları alan, videoları tek bir
-yapılandırılmış LLM çağrısıyla özetleyip sınıflandıran ve aranabilir kişisel bir
-bilgi kütüphanesi oluşturan küçük, bağımsız servis.
+Bir **altyazı kütüphanesi motoru**: şahsi listeler, yayıncı playlistleri, bir
+kanalın tüm videoları veya verilen link listelerinden medya indirmeden topluca
+altyazı alan; videoları tek bir yapılandırılmış LLM çağrısıyla özetleyip
+kontrollü taksonomiyle sınıflandıran ve aranabilir kişisel bir bilgi kütüphanesi
+oluşturan küçük, bağımsız servis. Bilginin ikinci hayatı (vektörleştirme,
+proje başına `.md` çıktılar, lokal kütüphane) V2 kararıdır (`D-007`).
 
 Bu proje `tools-bank` veya `is-motoru` içinde çalışan bir modül değildir.
 `is-motoru`dan yalnız kanıtlanmış tasarım desenlerini ödünç alır; `tools-bank`

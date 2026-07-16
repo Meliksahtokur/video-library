@@ -1,19 +1,29 @@
 # MVP Yol Haritası
 
+Ürün çekirdeği bir **altyazı kütüphanesi motorudur**: kullanıcının şahsi
+listeleri, yayıncı playlistleri, bir kanalın tüm videoları veya verilen link
+listelerinden **medya indirmeden, topluca** altyazı edinir; LLM altyazıları
+okuyup özetler ve kontrollü taksonomiyle sınıflandırır; kullanıcı özetleri
+okur ve kütüphanede arar.
+
+Edinilen bilginin ikinci hayatı (vektörleştirme, proje başına `.md`
+anayasa/mimari karar dosyaları, lokal bilgi kütüphanesi) **V2 kararıdır** ve
+motor sağlamlaşmadan verilmez (`D-007`).
+
 Her faz bir sonraki fazın harcamasını haklı çıkaran kanıt üretir.
 
-## Faz 0A — Muadil proje ve provider araştırması
+## Faz 0A — Muadil proje ve provider araştırması *(tamamlandı)*
 
-- En yakın açık kaynak projeleri klonla, lisanslarını kaydet.
-- GitNexus + hedefli source inspection ile gerçek execution flow'ları çıkar.
-- Kullanılabilir kod, uyarlanabilir desen ve kaçınılacak yaklaşımı ayır.
-- Direct, browser, hosted API ve ASR yollarını karşılaştır.
-
-Çıkış kapısı: araştırma matrisi ve proje başına rapor tamamlanmış olmalı.
+- En yakın açık kaynak projeler klonlanıp kaynak kod/GitNexus ile incelendi
+  (raporlar 01-11); ürün-ölçeği muadiller web temelli eklendi (12-15).
+- Lisanslar kaydedildi; build kararı ADR-0005 ile verildi: hiçbir mevcut ürün
+  subtitle-only toplu edinme + kontrollü taksonomi kombinasyonunu vermiyor.
 
 ## Faz 0B — Transcript spike
 
-- 30 temsilî video kümesini dondur.
+- 30 temsilî video kümesini dondur; küme, tek kanaldan ardışık çekilen bir alt
+  grup içermeli (toplu çekim ana kullanım senaryosudur, block/rate-limit
+  davranışı ardışık yükte ölçülmeli).
 - `youtube-transcript-api` ve subtitle-only `yt-dlp` adapter prototiplerini dene.
 - Problemli alt kümede browser companion capture prototipini dene.
 - Başarı, hata sınıfı, dil/timestamp, süre ve block/rate-limit ölç.
@@ -25,25 +35,36 @@ belgelenmiş olmalı.
 ## Faz 1 — Çekirdek package ve şema
 
 - Python package ve migration altyapısı.
-- Postgres tabloları/constraint'leri.
+- Postgres tabloları/constraint'leri; kaynak modeli `source_type`
+  (`playlist | channel | link_list`) ile playlist'e normalize edilir
+  (kanal = uploads playlist'i).
 - Provider, storage ve LLM protokolleri.
 - Fake provider'larla state-machine ve idempotency testleri.
 
 Çıkış kapısı: aynı video/membership/job tekrar işlendiğinde duplicate oluşmuyor.
 
-## Faz 2 — Playlist sync ve transcript worker
+## Faz 2 — Kaynak sync ve toplu altyazı edinme
 
-- `sync-playlists --once`.
-- `worker --once --max-jobs N`.
-- Lease, retry/backoff ve `sync_runs` görünürlüğü.
-- Seçilen transcript adapter zinciri.
+Motorun kalbi bu fazdır; kullanıcının dört giriş türünün tamamını kapsar:
 
-Çıkış kapısı: aynı playlist iki kez tarandığında ikinci tur yalnız değişiklik
-üretir; tek provider hatası diğer videoları durdurmaz.
+- `sync --once`: konfigüre playlist **ve kanal** kaynaklarını tarar
+  (kanal, uploads playlist'i olarak; resmi API veya `yt-dlp --flat-playlist`).
+- `ingest URL_OR_ID... | --file links.txt`: link listelerinden toplu import.
+- Şahsi/private listeler: OAuth adapter (opsiyonel) veya browser/manuel
+  export importu; `Watch Later` yalnız manuel/companion yoluyla.
+- `worker --once --max-jobs N`: subtitle-only transcript worker.
+- Restartable batch manifest, lease, retry/backoff ve `sync_runs` görünürlüğü
+  — yüzlerce videoluk backlog kesintiden sonra kaldığı yerden devam eder.
+- Seçilen transcript adapter zinciri (Faz 0B kararı).
+
+Çıkış kapısı: kullanıcının gerçek listelerinden/kanallarından en az birkaç yüz
+videoluk altyazı backlog'u, bounded batch'lerle ve hiçbir medya dosyası
+indirilmeden tamamlanıyor; aynı kaynak iki kez tarandığında ikinci tur yalnız
+değişiklik üretir; tek provider hatası diğer videoları durdurmaz.
 
 ## Faz 3 — Structured enrichment
 
-- Bir video için tek JSON-schema çağrısı.
+- Bir video için tek JSON-schema çağrısı: özet + taksonomi sınıflandırması.
 - Artifact cache key ve provenance.
 - Mevcut taxonomy-ID allowlist doğrulaması.
 - Proposal kuyruğu ve bir repair sınırı.
@@ -53,12 +74,12 @@ ID kalıcılaşmıyor.
 
 ## Faz 4 — Basit kütüphane yüzeyi
 
-- Önce CLI veya küçük Streamlit UI.
-- Playlist, konu, tür, seviye, amaç ve dil filtreleri.
+- Önce CLI; sonra küçük server-rendered UI.
+- Playlist/kanal, konu, tür, seviye, amaç ve dil filtreleri.
 - Özet, transcript ve timestamp'li YouTube linkleri.
 
 Çıkış kapısı: kullanıcı seçili koleksiyonda aradığını metadata filtreleriyle
-bulabiliyor.
+bulabiliyor ve özetleri akıcı biçimde okuyabiliyor.
 
 ## Faz 5 — Arama
 
@@ -75,6 +96,18 @@ kalite kazancı gösterirse eklenir.
 - Browser companion/manual add.
 - Daha sık trigger veya API.
 - Gerekirse birden çok worker ve outbox/event görünürlüğü.
+
+## V2 — Bilgi çıkış katmanı *(karar verilmedi, D-007)*
+
+Motor sağlamlaştıktan sonra ayrı değerlendirilecek seçenekler; şimdiden hiçbir
+altyapı taahhüdü yapılmaz:
+
+- pgvector/embedding ile öğrenilenlerin vektörleştirilmesi (Faz 5 kapısına tabi);
+- proje başına `.md` çıktılar: anayasa, mimari kararlar, ders çıkarımları;
+- doğrudan lokal bilgi kütüphanesi/export yüzeyi.
+
+Veri modeli bu seçeneklerin hepsine hazırdır: timestamp'li segmentler,
+artifact JSON ve provenance korunduğu için çıkış katmanı sonradan eklenebilir.
 
 ## MVP dışı
 

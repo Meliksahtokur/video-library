@@ -34,6 +34,14 @@ Canlı YouTube fetch benchmarkı bu klasörün kapsamında değildir; o çalış
 - [Hosted API ve 10.000 video](10-hosted-api-ve-10000-video.md)
 - [Benimseme planı](11-bizim-icin-benimseme-plani.md)
 
+Ürün-ölçeği muadiller (2026-07-16 eki; kaynak kod klonu + GitNexus **yapılmadı**,
+web/doküman temelli ön inceleme — yöntem farkı her raporda işaretlidir):
+
+- [tldw_server](12-tldw-server.md) — en yakın ürün rakibi; ADR-0005 kapısı
+- [yt-fts](13-yt-fts.md) — FTS + timestamp link referansı (Unlicense)
+- [Karakeep](14-karakeep.md) — bookmark + AI tag komşu ürünü (AGPL)
+- [TubeArchivist](15-tubearchivist.md) — download-first arşiv komşusu (GPL)
+
 ## Genel hüküm
 
 Tek bir projeyi fork etmek doğru değil. En güçlü bileşim:
@@ -49,3 +57,9 @@ Tek bir projeyi fork etmek doğru değil. En güçlü bileşim:
 
 `youtube-transcriber` AGPL, `video-chapters-extension` GPL ve
 `youtube-summarizer` lisanssız olduğu için kodları varsayılan olarak kopyalanmaz.
+Aynı politika `tldw_server`/`TubeArchivist` (GPL) ve `Karakeep` (AGPL) için de
+geçerlidir; `yt-fts` (Unlicense) seçici kod reuse'a açıktır.
+
+Build kararının kendisi artık ek bir kapıya bağlıdır: en yakın ürün rakibi
+`tldw_server` fiilen denenmeden "bunu yapan yok" hükmü verilmez. Bkz.
+[ADR-0005](../docs/decisions/0005-build-vs-adopt-tldw.md).

@@ -45,6 +45,24 @@ canlılığı veya kapsama yüzdesi değildir. 300 flow GitNexus üst sınırıd
 | video-chapters-extension | DOM ve domain model ilhamı | GPL nedeniyle kod reuse yok |
 | youtube-summarizer | UX/test senaryosu ilhamı | lisans yok, eski YTA API, in-memory/thread ağırlığı |
 
+## Ürün-ölçeği muadiller (2026-07-16 eki, web temelli ön inceleme)
+
+Aşağıdaki projeler ilk taramada atlanmıştı; kaynak kod klonu + GitNexus
+yapılmadı, README/resmi docs düzeyinde incelendi. Lisanslar `LICENSE`
+dosyasından doğrulandı. Kod düzeyi iddialar reuse öncesi kaynakta
+doğrulanmalıdır.
+
+| Proje | Aktivite | Lisans | Yakınlık | Karar |
+|---|---|---|---|---|
+| [`tldw_server`](12-tldw-server.md) | aktif, 0.1.40 Beta, ~13.8k commit | GPL-3.0 | **en yakın ürün rakibi**: playlist ingest + transcribe + özet + RAG | önce ürün olarak dene; ADR-0005 kapısı; kod reuse yok |
+| [`yt-fts`](13-yt-fts.md) | terk edilmiş | Unlicense | Faz 5 arama katmanının yalın kanıtı | desen + seçici kod reuse serbest |
+| [`Karakeep`](14-karakeep.md) | aktif, v0.32.x | AGPL-3.0 | komşu ürün: bookmark + serbest AI tag | yalnız UX ilhamı; kod reuse yok |
+| [`TubeArchivist`](15-tubearchivist.md) | aktif, ~8.3k yıldız | GPL-3.0 | komşu ürün: download-first arşiv | subscription/scheduler ürün deseni; mimari anti-örnek |
+
+Bu ek, ilk 9 raporun hükmünü değiştirmez; fakat Gate 0'ın "muadil projeler
+karşılaştırıldı" maddesi ancak tldw_server fiilen denenip sonucu ADR-0005'e
+işlendiğinde tam kapanmış sayılır.
+
 ## En önemli kaynak kod gerçekleri
 
 1. `summarize`, caption bulamayınca `yt-dlp` ile subtitle değil audio indirip ASR

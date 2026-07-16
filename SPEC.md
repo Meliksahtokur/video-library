@@ -14,13 +14,19 @@ konular esas alınır; `Proposed` ADR'ler karar verilmiş sayılmaz.
 ## 1. Problem
 
 Seçili YouTube videoları playlistlerde birikiyor fakat tekrar bulunması,
-karşılaştırılması ve bilgiye dönüştürülmesi zor. Sistem:
+karşılaştırılması ve bilgiye dönüştürülmesi zor. Ürün bir **altyazı
+kütüphanesi motorudur**; sistem:
 
-1. seçili playlistlerden veya doğrudan kullanıcı eyleminden video keşfetmeli;
-2. mümkünse var olan timestamp'li transcripti edinmeli;
+1. şahsi listeler, yayıncı playlistleri, bir kanalın tüm videoları, link
+   listeleri veya doğrudan kullanıcı eyleminden video keşfetmeli;
+2. medya indirmeden, topluca, var olan timestamp'li transcripti edinmeli;
 3. videoyu bir kez özetleyip kontrollü taksonomiyle sınıflandırmalı;
 4. sonucu aranabilir, filtrelenebilir ve kaynak timestamp'ine dönebilen kişisel
    kütüphanede saklamalıdır.
+
+Edinilen bilginin ikinci hayatı (vektörleştirme, proje başına `.md`
+anayasa/mimari karar çıktıları, lokal bilgi kütüphanesi) V1 kapsamı değildir;
+`D-007` altında motor sağlamlaştıktan sonra karara bağlanır.
 
 ## 2. Ürün ilkeleri
 
@@ -41,7 +47,9 @@ karşılaştırılması ve bilgiye dönüştürülmesi zor. Sistem:
 ### V1 kapsamında
 
 - Konfigüre edilmiş YouTube playlistlerini tarama.
-- Tek video URL/ID importu.
+- Kanal kaynağı: bir kanalın tüm videolarını uploads playlist'i üzerinden
+  tarama (kanal, `source_type=channel` olan playlist'e normalize edilir).
+- Tek video URL/ID importu ve dosyadan toplu link importu (`ingest --file`).
 - Browser extension veya manuel transcript importu için güvenli ingest yüzeyi.
 - Manual ve auto-generated transcript edinme.
 - Timestamp segmentlerini ve provider provenance'ını saklama.
@@ -65,8 +73,8 @@ karşılaştırılması ve bilgiye dönüştürülmesi zor. Sistem:
 ```text
                      VIDEO LIBRARY INTAKE
 
-    Public/custom playlist       Browser extension        CLI/API
-    YouTube Data API             Add to Library           video URL/ID
+    Playlist / kanal (uploads)   Browser extension        CLI/API
+    YouTube Data API / flat      Add to Library           URL/ID veya --file
             |                           |                      |
             +---------------------------+----------------------+
                                         |
@@ -80,7 +88,12 @@ karşılaştırılması ve bilgiye dönüştürülmesi zor. Sistem:
 Kurallar:
 
 - Public/custom playlist metadata'sında ilk tercih resmi YouTube Data API'dir.
-- Private playlist için OAuth opsiyonel adapter olabilir.
+- Kanal kaynağı ayrı bir kavram değildir; kanalın uploads playlist'i
+  (`UU...`) olarak normalize edilir ve playlist akışıyla aynı yoldan taranır.
+- Şahsi/private playlist için OAuth opsiyonel adapter olabilir; OAuth
+  kurulmadan şahsi listeler browser/manuel export importuyla girer.
+- Link listesi importu (`--file`) her satırdaki URL/ID'yi normalize edip aynı
+  upsert/job yoluna sokar; toplu import idempotenttir.
 - `Watch Later` resmi API'den okunamadığı için desteklenmiş kaynak sayılmaz;
   browser extension veya doğrudan URL importu kullanılır.
 - API key/OAuth istemeyen discovery fallback'i `yt-dlp --flat-playlist`
@@ -206,9 +219,10 @@ JSON schema'dır. Tek çağrı şu artifact'ı üretir:
 
 ```text
 video-library playlist add URL_OR_ID [--provider auto]
+video-library channel add URL_OR_ID [--provider auto]
 video-library playlist list
 video-library sync --once [--playlist ID]
-video-library ingest URL_OR_ID...
+video-library ingest URL_OR_ID... [--file LINKS_FILE]
 video-library transcript import VIDEO_ID FILE --format json|vtt|srt|text
 video-library worker --once [--queue transcript|enrichment] [--max-jobs N]
 video-library benchmark transcript --manifest FILE
@@ -241,6 +255,12 @@ video-library worker --once --queue enrichment --max-jobs 20
   hash taşır.
 - `FR-009`: Kullanıcı timestamp linkiyle özgün videodaki ana dönebilir.
 - `FR-010`: Browser/manual import aynı normalize/job pipeline'ına girer.
+- `FR-011`: Kanal kaynağı uploads playlist'ine normalize edilir; kanal ve
+  playlist taraması aynı sync/membership yolunu kullanır.
+- `FR-012`: Dosyadan toplu link importu idempotenttir; aynı dosya ikinci kez
+  verildiğinde duplicate video veya job oluşmaz.
+- `FR-013`: Transcript edinme hiçbir kaynak türünde video/audio medya dosyası
+  indirmez; subtitle-only akış tüm toplu işlemlerde geçerlidir.
 
 ## 9. Non-functional gereksinimler
 
@@ -292,6 +312,8 @@ güvenli, durdurulabilir ve günler içinde tamamlanabilen batch anlamına gelir
 - Muadil projeler kaynak kod/GitNexus ile karşılaştırılmış.
 - Kullanılabilecek kodların lisansı kaydedilmiş.
 - Hosted API ve browser yaklaşımı ayrı tabloda değerlendirilmiş.
+- Ürün-ölçeği en yakın rakip (`tldw_server`) fiilen denenmiş ve build/adopt
+  kararı ADR-0005'te kayda geçmiş.
 
 ### Gate 1 — Transcript spike
 
@@ -326,6 +348,12 @@ güvenli, durdurulabilir ve günler içinde tamamlanabilen batch anlamına gelir
 - `D-003`: V1 UI: server-rendered web mi, Streamlit mi?
 - `D-004`: İlk hosted transcript provider adapter'ı eklenmeli mi?
 - `D-005`: Açık kaynak lisansı.
+- `D-006`: ~~Build vs adopt~~ — **karara bağlandı (2026-07-16):** build;
+  kapsam netleşmesiyle ADR-0005 `Accepted/B`. Hiçbir mevcut ürün subtitle-only
+  toplu edinme + kontrollü taksonomi motorunu vermiyor.
+- `D-007`: Bilgi çıkış katmanı (V2): pgvector mü, proje başına `.md`
+  anayasa/mimari karar çıktısı mı, lokal kütüphane/export mü? Motor
+  sağlamlaşmadan karar verilmez.
 
 ## 13. İlgili dokümanlar
 
