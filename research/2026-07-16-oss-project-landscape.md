@@ -1,151 +1,162 @@
-# Açık Kaynak Proje İncelemesi
+# Open Source Project Review
 
-> Durum: **Tarihsel ilk tarama.** Daha geniş ve kaynak-kod temelli güncel
-> inceleme [muadil-proje-araştırmaları](../muadil-proje-araştırmaları/) altında
-> kanoniktir. Bu dosyadaki provider sırası veya BiliSum/mcptube davranışı karar
-> kanıtı olarak kullanılmamalıdır.
+> Status: **A historical first sweep.** The broader, source-based current review
+> under [equivalent-projects](equivalent-projects/) is canonical. Neither the
+> provider order nor the BiliSum/mcptube behaviour described in this file should
+> be used as decision evidence.
 
-- Tarih: 2026-07-16
-- Araştırmacı: Goose `deepseek-v4-flash`, Codex doğrulama/review
-- Çalışma alanı: `/tmp/video-library-oss-research-20260716`
-- Durum: Kaynak ve GitNexus incelemesi tamamlandı
+- Date: 2026-07-16
+- Researcher: Goose `deepseek-v4-flash`, Codex verification/review
+- Workspace: `/tmp/video-library-oss-research-20260716`
+- Status: source and GitNexus review complete
 
-## Sonuç
+## Conclusion
 
-Beş repo içinde bütün hedef akışı doğrudan ve güvenilir biçimde karşılayan tek
-bir proje bulunmadı. En verimli yaklaşım küçük bir servis kurup dar parçaları
-ödünç almaktır:
+Among the five repos, no single project meets the whole target flow directly and
+reliably. The most efficient approach is to build a small service and borrow
+narrow pieces:
 
-- transcript için `youtube-transcript-api` ve `yt-dlp` adapter'larını ampirik
-  spike ile yarıştır;
-- playlist metadata/discovery için resmi API veya gerektiğinde yt-dlp'nin flat
-  extraction özelliğini ayrı adapter olarak değerlendir;
-- `mcptube`un tek LLM geçişi ve transcript timestamp'lerini koruyan extractor
-  sınırını örnek al;
-- `BiliSum`ın çok-provider ASR ve bounded retry desenini yalnız transcript
-  bulunamadığında opt-in fallback için sakla;
-- `framedex`in vision pipeline'ını MVP dışında bırak.
+- for transcripts, race the `youtube-transcript-api` and `yt-dlp` adapters in an
+  empirical spike;
+- for playlist metadata/discovery, evaluate the official API — or, where needed,
+  yt-dlp's flat extraction — as a separate adapter;
+- take `mcptube`'s single LLM pass and its extractor boundary that preserves
+  transcript timestamps as a model;
+- keep `BiliSum`'s multi-provider ASR and bounded retry pattern only for an
+  opt-in fallback when no transcript is found;
+- leave `framedex`'s vision pipeline out of the MVP.
 
-Araştırma taslağı provider sırasını iki farklı yerde ters yazdığı için sıra
-henüz mimari karar değildir. `youtube-transcript-api`nin hafifliği ile
-`yt-dlp`nin daha geniş extraction yüzeyi 30 videoluk spike'ta ölçülmelidir.
+Because the research draft wrote the provider order the wrong way round in two
+different places, the order is not yet an architectural decision.
+`youtube-transcript-api`'s lightness and `yt-dlp`'s broader extraction surface
+must be measured in the 30-video spike.
 
-## İncelenen kısa liste
+## The reviewed shortlist
 
-| Repo | İncelenen HEAD | Lisans | Bu proje için rol |
+| Repo | Reviewed HEAD | Licence | Role for this project |
 |---|---|---|---|
-| `yt-dlp/yt-dlp` | `aefce1eea4d0b6bab1ec2bd3beff09bff91a39c8` | Unlicense | playlist/subtitle-only adapter adayı |
-| `jdepoix/youtube-transcript-api` | `72d79711ec4db95262660029b4d63298b0820502` | MIT | hafif transcript adapter adayı |
-| `0xchamin/mcptube` | `e619bc1c0ab425ecb7b214819b9f434fdf4809a3` | metadata MIT, dosya eksik | ingestion ve tek-geçişli enrichment deseni |
-| `lycohana/BiliSum` | `73eebcb6f26efe434c83c4c9dfa1bb175b791c7f` | MIT | YouTube audio/ASR exception-path deseni |
-| `Simbastack-hq/framedex` | `9afc678753f330d0dcf0901f2676fa78920b2552` | MIT | gelecekteki local-video/vision referansı |
+| `yt-dlp/yt-dlp` | `aefce1eea4d0b6bab1ec2bd3beff09bff91a39c8` | Unlicense | playlist/subtitle-only adapter candidate |
+| `jdepoix/youtube-transcript-api` | `72d79711ec4db95262660029b4d63298b0820502` | MIT | lightweight transcript adapter candidate |
+| `0xchamin/mcptube` | `e619bc1c0ab425ecb7b214819b9f434fdf4809a3` | MIT in metadata, file missing | ingestion and single-pass enrichment pattern |
+| `lycohana/BiliSum` | `73eebcb6f26efe434c83c4c9dfa1bb175b791c7f` | MIT | YouTube audio/ASR exception-path pattern |
+| `Simbastack-hq/framedex` | `9afc678753f330d0dcf0901f2676fa78920b2552` | MIT | a future local-video/vision reference |
 
-Lisans dosyası bulunmayan veya lisans metadata'sı çelişkili projeden durum
-doğrulanmadan kod kopyalanmamalıdır.
+No code should be copied from a project with a missing licence file or
+contradictory licence metadata until the situation is verified.
 
-## Doğrulanmış kaynak bulguları
+## Verified source findings
 
 ### `yt-dlp`
 
-- `yt_dlp/YoutubeDL.py::process_subtitles` manual ve auto caption kümelerinden
-  dil/format tercihi yapar.
-- `writesubtitles`, `writeautomaticsub`, `subtitleslangs` ve
-  `subtitlesformat` seçenekleri subtitle-only akışı mümkün kılar.
-- Çıktıda manual `subtitles`, otomatik `automatic_captions` olarak ayrılır.
-- Playlist/channel extraction kabiliyeti transcript edinmeden ayrı bir adapter
-  yüzeyi olarak kullanılabilir.
+- `yt_dlp/YoutubeDL.py::process_subtitles` chooses language/format from the
+  manual and auto caption sets.
+- The `writesubtitles`, `writeautomaticsub`, `subtitleslangs` and
+  `subtitlesformat` options make a subtitle-only flow possible.
+- In the output, manual tracks appear as `subtitles` and automatic ones as
+  `automatic_captions`.
+- Playlist/channel extraction can be used as an adapter surface separate from
+  transcript acquisition.
 
-Ödünç alınacak fikir: zengin upstream extractor'ı kendi domain modelimizin
-arkasında tutmak. Ham yt-dlp info dict'ini veri modeline sızdırmamak.
+The idea to borrow: keep the rich upstream extractor behind our own domain model.
+Never leak the raw yt-dlp info dict into the data model.
 
 ### `youtube-transcript-api`
 
-- `YouTubeTranscriptApi.fetch()` timestamp'li snippet'ler döndürür.
-- `list()` üzerinden manual/generated transcript seçimi yapılabilir.
-- `FetchedTranscript.is_generated` provenance için doğrudan yararlıdır.
-- `_errors.py` içinde disabled, unavailable, blocked, age-restricted,
-  not-found ve token-required gibi ayrıştırılabilir hata sınıfları vardır.
-- Playlist discovery sunmaz; tek video transcript işine odaklıdır.
+- `YouTubeTranscriptApi.fetch()` returns timestamped snippets.
+- `list()` allows choosing a manual/generated transcript.
+- `FetchedTranscript.is_generated` is directly useful for provenance.
+- `_errors.py` contains separable error classes such as disabled, unavailable,
+  blocked, age-restricted, not-found and token-required.
+- It offers no playlist discovery; it is focused on single-video transcripts.
 
-Ödünç alınacak fikir: upstream exception sınıflarını ortak provider hata
-taksonomisine kayıpsız çevirmek.
+The idea to borrow: map upstream exception classes losslessly onto a shared
+provider error taxonomy.
 
 ### `mcptube`
 
-- `src/mcptube/ingestion/youtube.py`, yt-dlp ile `skip_download=True`, manual ve
-  auto subtitle, JSON3 parsing ve timestamp'li segment üretimi yapar.
-- `src/mcptube/service.py::add_video` extract, save, classify ve wiki ingest
-  adımlarını sıralar; `exists()` ile basit idempotency uygular.
-- Wiki engine tek LLM geçişinde özet, timestamp, entity, topic ve concept
-  çıkarır.
-- SQLite/FTS5 ve ayrıca Chroma katmanı bulunur.
+- `src/mcptube/ingestion/youtube.py` uses yt-dlp with `skip_download=True`,
+  manual and auto subtitles, JSON3 parsing and timestamped segment generation.
+- `src/mcptube/service.py::add_video` sequences extract, save, classify and wiki
+  ingest; it applies simple idempotency via `exists()`.
+- The wiki engine extracts summary, timestamps, entities, topics and concepts in
+  a single LLM pass.
+- It has SQLite/FTS5 plus a Chroma layer.
 
-Ödünç alınacak fikir: tek structured LLM çağrısı ve timestamp kanıtları.
-Doğrudan alınmayacaklar: lisans dosyası doğrulanmamış kod, SQLite idempotency'nin çok-worker
-garantisi olarak kabulü ve ilk günden wiki/vector karmaşıklığı.
+The idea to borrow: a single structured LLM call and timestamp evidence. Not
+taken: code whose licence file is unverified, treating SQLite idempotency as a
+multi-worker guarantee, and wiki/vector complexity from day one.
 
 ### `BiliSum`
 
-- `packages/core/src/video_sum_core/pipeline/real.py` yalnız Bilibili için
-  subtitle-first davranır; YouTube URL'sinde audio indirip ASR çalıştırır.
-- yt-dlp probe, ASR retry ve uzun ses için chunk yaklaşımı içerir.
-- Local Whisper/FunASR ve API tabanlı provider'ları tek pipeline altında toplar.
-- Knowledge service Chroma ile özet/chapter/note parçaları indeksler.
+- `packages/core/src/video_sum_core/pipeline/real.py` is subtitle-first only for
+  Bilibili; on a YouTube URL it downloads audio and runs ASR.
+- It includes a yt-dlp probe, ASR retry, and a chunking approach for long audio.
+- It gathers local Whisper/FunASR and API-based providers under one pipeline.
+- The knowledge service indexes summary/chapter/note fragments with Chroma.
 
-Ödünç alınacak fikir: ASR provider protokolü ve uzun medya için bounded chunk
-işleme. MVP'de ASR otomatik varsayılan, Chroma veya agentic RAG alınmaz.
+The idea to borrow: the ASR provider protocol and bounded chunk processing for
+long media. In the MVP, ASR is not an automatic default, and neither Chroma nor
+agentic RAG is adopted.
 
 ### `framedex`
 
-Yerel video dosyalarında ffprobe/Whisper, frame sampling ve vision backend'leri
-kullanır. YouTube playlist/transcript problemiyle doğrudan örtüşmez. İleride
-altyazısız local video veya görsel bölümleme ihtiyacı doğarsa referans olabilir.
+Uses ffprobe/Whisper, frame sampling and vision backends over local video files.
+It does not overlap directly with the YouTube playlist/transcript problem. It may
+serve as a reference later if a need for caption-less local video or visual
+chaptering appears.
 
-## Keşfedilen fakat klonlanmayan adaylar
+## Candidates found but not cloned
 
 `edit-mind`, `chubbyskills`, `yt-bulk-subtitles-downloader`, `youtube-skills`,
-`youtube-rag-scraper`, `youtube_summarizer` ve `langchain_yt_tools` tarandı.
-Çoğu tek fonksiyonlu wrapper, local-video odaklı, düşük aktiviteli/lisanssız ya
-da gereğinden genel RAG/UI projesi olduğu için ilk beşe girmedi. Transcript
-spike sırasında bulk subtitle aracının hata/rate-limit davranışı ayrıca
-karşılaştırılabilir, fakat production dependency adayı değildir.
+`youtube-rag-scraper`, `youtube_summarizer` and `langchain_yt_tools` were
+scanned. Most did not make the top five because they are single-function
+wrappers, local-video focused, low-activity/unlicensed, or unnecessarily general
+RAG/UI projects. During the transcript spike, a bulk subtitle tool's
+error/rate-limit behaviour could be compared separately, but it is not a
+production dependency candidate.
 
-## Araştırma taslağına review düzeltmeleri
+## Review corrections to the research draft
 
-1. **Provider sırası kanıtlanmış değil.** Taslak hem yt-dlp-first hem
-   youtube-transcript-api-first sırası verdi. ADR-0002 spike sonucunu bekler.
-2. **Proxy varsayılan değildir.** Cloud IP blocking olasılığı ölçülmeli; baştan
-   residential proxy kurmak veya kullanıcı cookie'si kullanmak önerilmiyor.
-3. **Telif/hukuk derecesi verilmedi.** Transcriptin kişisel kullanımının riski
-   "low" diye kaynak olmadan sınıflandırılamaz. Kullanım koşulları ayrı karar
-   ve gerekiyorsa hukuk değerlendirmesi ister.
-4. **Official API hükmü daraltıldı.** Sahiplik/yetki kısıtları nedeniyle üçüncü
-   taraf genel transcript kaynağı sayılmıyor; kesin davranış resmi doküman ve
-   canlı spike ile doğrulanacak.
-5. **Vector DB erken.** Chroma desenleri ilginçtir fakat full-text baseline ve
-   ölçülmüş ihtiyaçtan önce seçilmez.
-6. **ASR son çaredir.** Ses indirme, maliyet ve politika nedeniyle otomatik
-   fallback değil açık opt-in'dir.
+1. **The provider order is not proven.** The draft gave both a yt-dlp-first and a
+   youtube-transcript-api-first order. ADR-0002 waits for the spike result.
+2. **A proxy is not a default.** The likelihood of cloud IP blocking must be
+   measured; setting up a residential proxy or using the user's cookie from the
+   start is not recommended.
+3. **No copyright/legal rating was given.** The risk of personal transcript use
+   cannot be classified as "low" without a source. Terms of use are a separate
+   decision and, if needed, a legal assessment.
+4. **The official API's remit was narrowed.** Because of ownership/authorization
+   constraints it does not count as a general third-party transcript source; the
+   exact behaviour will be verified against official documentation and a live
+   spike.
+5. **A vector DB is early.** The Chroma patterns are interesting, but nothing is
+   chosen before a full-text baseline and a measured need.
+6. **ASR is a last resort.** Because of cost and policy, downloading audio is an
+   explicit opt-in, not an automatic fallback.
 
-## Bu incelemenin mimariye etkisi
+## This review's effect on the architecture
 
-- Adapter protokolü korunmalı; hiçbir upstream library domain modeline
-  sızmamalı.
-- Transcript sonucu provider, language, generated/manual, segmentler ve hash
-  taşımak zorunda.
-- Provider `not_found`, `retryable_error` ve `terminal_error` ayrımı yapmalı.
-- Enrichment tek structured çağrı olmalı; mcptube'un serbest topic/entity
-  üretimi yerine sabit taxonomy ID allowlist + proposal governance uygulanmalı.
-- Arama önce Postgres full-text; embedding daha sonra ölçülmeli.
+- The adapter protocol must hold; no upstream library may leak into the domain
+  model.
+- The transcript result must carry provider, language, generated/manual, segments
+  and a hash.
+- A provider must distinguish `not_found`, `retryable_error` and
+  `terminal_error`.
+- Enrichment must be a single structured call; instead of mcptube's free-form
+  topic/entity generation, a fixed taxonomy ID allowlist plus proposal governance
+  applies.
+- Search starts with Postgres full-text; embeddings are measured later.
 
-## GitNexus eki
+## GitNexus appendix
 
-Beş repo GitNexus 1.6.9 ile başarıyla indekslendi. Yapısal akışlar ve araç
-sınırları [ayrı raporda](2026-07-16-gitnexus-analysis.md) kayıtlıdır.
+Five repos were indexed successfully with GitNexus 1.6.9. The structural flows
+and the tool's limits are recorded in a
+[separate report](2026-07-16-gitnexus-analysis.md).
 
-## Açık işler
+## Open work
 
-- Resmi YouTube API/captions davranışını primary docs ile karar kaydına bağla.
-- 30 videoluk örneklem ve pass/fail eşiklerini sonuçlardan önce dondur.
-- Her iki unofficial adapter için aynı error taxonomy ve fixture setiyle spike
-  harness'i kur.
+- Tie the official YouTube API/captions behaviour to a decision record backed by
+  primary docs.
+- Freeze the 30-video sample and the pass/fail thresholds before any results.
+- Build a spike harness for both unofficial adapters, using the same error
+  taxonomy and fixture set.

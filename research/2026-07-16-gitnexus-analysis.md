@@ -1,32 +1,32 @@
-# GitNexus Yapısal Analizi
+# GitNexus Structural Analysis
 
-> Durum: **İlk beş reponun tarihsel analizi.** Dokuz repo ile yenilenen karar ve
-> source inspection raporları
-> [muadil-proje-araştırmaları](../muadil-proje-araştırmaları/) altındadır.
+> Status: **A historical analysis of the first five repos.** The refreshed
+> decision and source inspection reports, covering nine repos, live under
+> [equivalent-projects](equivalent-projects/).
 
-- Tarih: 2026-07-16
-- Araç: GitNexus `1.6.9`
-- Araştırmacı: Goose `deepseek-v4-flash`, Codex review
-- Kaynaklar: `/tmp/video-library-oss-research-20260716/repos`
+- Date: 2026-07-16
+- Tool: GitNexus `1.6.9`
+- Researcher: Goose `deepseek-v4-flash`, Codex review
+- Sources: `/tmp/video-library-oss-research-20260716/repos`
 
-İkinci, temiz kontekstli Goose görevi beş klonu GitNexus ile indeksledi. İlk
-araştırma turundaki "GitNexus kullanılamadı" sonucu araç yokluğundan değil,
-turun aracı çağırmamasından kaynaklanıyordu.
+A second Goose task, with a clean context, indexed five clones with GitNexus. The
+first research round's conclusion that "GitNexus was unusable" came not from the
+tool being absent but from that round never calling it.
 
-## İndeks sonucu
+## Index results
 
-| Repo | HEAD | Node | Edge | Flow | Süre |
+| Repo | HEAD | Nodes | Edges | Flows | Duration |
 |---|---|---:|---:|---:|---:|
-| `yt-dlp` | `aefce1eea4d0b6bab1ec2bd3beff09bff91a39c8` | 16.729 | 60.006 | 300* | 12,9 sn |
-| `youtube-transcript-api` | `72d79711ec4db95262660029b4d63298b0820502` | 381 | 679 | 9 | 5,6 sn |
-| `mcptube` | `e619bc1c0ab425ecb7b214819b9f434fdf4809a3` | 1.144 | 1.928 | 85 | 6,8 sn |
-| `BiliSum` | `73eebcb6f26efe434c83c4c9dfa1bb175b791c7f` | 5.246 | 16.287 | 300* | 13,2 sn |
-| `framedex` | `9afc678753f330d0dcf0901f2676fa78920b2552` | 1.034 | 1.610 | 24 | 6,7 sn |
+| `yt-dlp` | `aefce1eea4d0b6bab1ec2bd3beff09bff91a39c8` | 16,729 | 60,006 | 300* | 12.9 s |
+| `youtube-transcript-api` | `72d79711ec4db95262660029b4d63298b0820502` | 381 | 679 | 9 | 5.6 s |
+| `mcptube` | `e619bc1c0ab425ecb7b214819b9f434fdf4809a3` | 1,144 | 1,928 | 85 | 6.8 s |
+| `BiliSum` | `73eebcb6f26efe434c83c4c9dfa1bb175b791c7f` | 5,246 | 16,287 | 300* | 13.2 s |
+| `framedex` | `9afc678753f330d0dcf0901f2676fa78920b2552` | 1,034 | 1,610 | 24 | 6.7 s |
 
-`*` GitNexus 300-flow sınırına ulaştı; bu iki repoda akış kapsamı tam değildir.
-Tüm indekslemeler başarılıdır.
+`*` GitNexus hit its 300-flow limit; flow coverage is incomplete for those two
+repos. All indexing runs succeeded.
 
-## Merkezi akışlar
+## Central flows
 
 ### `yt-dlp`
 
@@ -35,9 +35,9 @@ Tüm indekslemeler başarılıdır.
 - `yt_dlp/utils/_utils.py::RetryManager`
 - `yt_dlp/downloader/fragment.py::FragmentFD.download_fragment`
 
-Graph, subtitle edinmenin genel retry/downloader altyapısına bağlı olduğunu;
-library idempotency veya LLM katmanı bulunmadığını doğruladı. Bu nedenle yt-dlp
-yalnız acquisition adapter'ı olarak tutulmalıdır.
+The graph confirmed that subtitle acquisition rides on the general
+retry/downloader infrastructure, and that there is no library idempotency or LLM
+layer. That is why yt-dlp should be kept purely as an acquisition adapter.
 
 ### `youtube-transcript-api`
 
@@ -46,9 +46,9 @@ yalnız acquisition adapter'ı olarak tutulmalıdır.
 - `youtube_transcript_api/_transcripts.py::TranscriptList`
 - `youtube_transcript_api/proxies.py::ProxyConfig.retries_when_blocked`
 
-Graph, tek-video transcript akışının küçük ve ayrık olduğunu gösterdi. Proxy
-mekanizmasının bulunması onu bizim varsayılanımız yapmaz; yalnız upstream hata
-yüzeyinin bir parçasıdır.
+The graph showed that the single-video transcript flow is small and
+self-contained. That a proxy mechanism exists does not make it our default; it is
+merely part of the upstream error surface.
 
 ### `mcptube`
 
@@ -59,22 +59,22 @@ yüzeyinin bir parçasıdır.
 - `src/mcptube/storage/sqlite.py::SQLiteVideoRepository.exists`
 - `src/mcptube/storage/vectorstore.py::ChromaVectorStore`
 
-Bu proje hedefimize en yakın yapısal akışı gösteriyor: extraction → storage →
-classification → wiki enrichment. Duplicate kontrolü vardır, fakat video-ID
-ön sorgusu Postgres constraint/lease yerine geçmez. Chroma desteği de bulunur;
-MVP seçimimiz değildir.
+This project shows the structural flow closest to our target: extraction →
+storage → classification → wiki enrichment. It has a duplicate check, but a
+video-ID pre-query is no substitute for a Postgres constraint/lease. It also
+supports Chroma; that is not our MVP choice.
 
 ### `BiliSum`
 
 - `packages/core/src/video_sum_core/pipeline/real.py::RealPipelineRunner._run_from_url`
-- aynı dosyada `_should_retry_transcription` ve
-  `_should_retry_llm_transport_error`
+- `_should_retry_transcription` and `_should_retry_llm_transport_error` in the
+  same file
 - `apps/service/src/video_sum_service/integrations.py::fetch_bilibili_subtitle`
 
-`_run_from_url` probe → audio → transcribe → summarize → görsel not → transcript
-export → sonuç export akışını merkezileştirir. Bizim servis bu geniş akıştan
-yalnız provider sınırı ve hata/retry ayrımını almalıdır; audio/ASR ve görsel
-notlar MVP'ye taşınmaz.
+`_run_from_url` centralizes the probe → audio → transcribe → summarize → visual
+note → transcript export → result export flow. From that broad flow our service
+should take only the provider boundary and the error/retry discrimination;
+audio/ASR and visual notes do not move into the MVP.
 
 ### `framedex`
 
@@ -83,26 +83,30 @@ notlar MVP'ye taşınmaz.
 - `src/framedex/query.py::matches`
 - `src/framedex/runner.py::record_result`
 
-Framedex subtitle adapter'ı kullanmaz; local medya üzerinde WhisperX ASR ve
-vision analizi yapar. Bu, önceki çapraz karşılaştırmadaki "üç proje de yt-dlp
-ile subtitle alıyor" genellemesini düzeltir.
+Framedex uses no subtitle adapter; it runs WhisperX ASR and vision analysis over
+local media. That corrects the earlier cross-comparison's generalization that
+"all three projects get subtitles via yt-dlp".
 
-## GitNexus sınırlamaları
+## GitNexus limitations
 
-- Çok repo indeksliyken sorgu `--repo` ile açıkça scope edilmelidir.
-- `context` bazı sembollerde tam UID ister; yalnız metod adı yeterli olmayabilir.
-- 300-flow sınırı büyük repolarda kısmi görünüm yaratır.
-- "idempotency" gibi domain kavramları isimlendirme açık değilse graph query'de
-  kaçabilir; constraint ve testler ayrıca source inspection ister.
-- Cross-repo sentez otomatik değildir; sonuçlar manuel karşılaştırılmıştır.
+- With several repos indexed, a query must be scoped explicitly with `--repo`.
+- `context` requires a full UID for some symbols; a method name alone may not be
+  enough.
+- The 300-flow limit produces a partial view on large repos.
+- Domain concepts such as "idempotency" can escape a graph query when the naming
+  is not explicit; constraints and tests still require source inspection.
+- Cross-repo synthesis is not automatic; these results were compared by hand.
 
-## Mimari karara etkisi
+## Effect on the architecture decision
 
-Yapısal analiz ilk tasarımı değiştirmedi, fakat sınırları güçlendirdi:
+The structural analysis did not change the initial design, but it strengthened
+its boundaries:
 
-1. acquisition adapter'ları enrichment ve storage'dan ayrılmalı;
-2. `mcptube`un tek-geçişli knowledge extraction fikri yararlı, serbest wiki
-   taksonomisi yerine bizim ID allowlist/proposal kontratımız kullanılmalı;
-3. retry provider/hata sınıfına özgü olmalı;
-4. idempotency upstream projelerden kopyalanmamalı, Postgres'te atomik olmalı;
-5. ASR ve vision kanalları açıkça sonraki faz olarak kalmalı.
+1. acquisition adapters must be separated from enrichment and storage;
+2. `mcptube`'s single-pass knowledge extraction idea is useful, but our ID
+   allowlist/proposal contract should be used instead of a free-form wiki
+   taxonomy;
+3. retry must be specific to the provider/error class;
+4. idempotency must not be copied from upstream projects; it must be atomic in
+   Postgres;
+5. the ASR and vision channels must stay explicitly in a later phase.
