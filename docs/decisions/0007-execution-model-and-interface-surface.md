@@ -43,25 +43,34 @@ publication. It is the only true "instant" mechanism, and it is **deferred**.
 | | WebSub | RSS + cron |
 |---|---|---|
 | Latency | seconds | poll interval (10–15 min) |
-| Requires inbound HTTPS | **yes** | no |
+| Requires inbound HTTPS | yes (a free tunnel satisfies this) | no |
 | API key / quota | no | no |
 | Still needs cron | **yes** (lease renewal, ~5 days) | yes |
 | Ban surface | — | static feed, not the InnerTube surface |
-| Extra infrastructure | tunnel or VPS, HMAC verification | **none** |
+| Extra infrastructure | tunnel + HMAC verification | **none** |
+| Monetary cost | none | none |
 
-Rationale for deferring WebSub:
+Rationale for deferring WebSub. The decision is **effort versus benefit, not
+feasibility** — WebSub is available to us:
 
-- The current egress is residential/mobile (AS16135, probably CGNAT). There is
-  no inbound connectivity, so WebSub requires a tunnel or a VPS — abandoning the
-  personal-scale, local-first premise for infrastructure.
+- Inbound HTTPS is not a blocker. The egress is residential/mobile (AS16135,
+  probably CGNAT), so there is no inbound connectivity by default, but a free
+  tunnel (e.g. Cloudflare Tunnel) resolves that. Neither option costs money;
+  cron is part of the operating system.
 - WebSub does not remove the cron; subscription leases expire and must be
   renewed on a schedule. It *adds* a tunnel and HMAC signature verification on
-  top of the cron it fails to eliminate.
-- WebSub is noisy: it fires on metadata edits, not only on publication.
+  top of the cron it fails to eliminate. That is its real price.
+- Duplicate-notification noise is **not** an argument against it: WebSub fires
+  on metadata edits as well as publication, but an edited video hashes to the
+  same input and idempotency skips it. The core invariant already covers this.
 - **The latency has no user value.** The product is: acquire captions, have an
   LLM summarize, the user reads summaries. Learning about a video 30 seconds
   versus 15 minutes after upload changes nothing; the LLM stage alone takes
   ~20 seconds. This is a library, not a trading system.
+
+So WebSub buys seconds of latency in exchange for a tunnel and signature
+verification. Today that trade is not worth making. It becomes worth
+reconsidering if a use case appears where freshness has real value.
 
 Chosen mechanism: poll `https://www.youtube.com/feeds/videos.xml?channel_id=…`
 on a cron. No API key, no quota, returns the ~15 most recent videos.
@@ -72,8 +81,10 @@ reconcile** (e.g. daily) over the tracked playlists/channels, which is safe and
 cheap precisely because idempotency is a core invariant: re-scan skips existing
 entries and reports. RSS provides freshness; reconcile provides correctness.
 
-WebSub is not rejected, only deferred. If a public endpoint ever exists, the
-callback becomes a fourth caller of the same trigger and the core is untouched.
+WebSub is not rejected, only deferred, and the door is deliberately kept open.
+If a public endpoint ever exists, the callback becomes a fourth caller of the
+same trigger and the core is untouched — which is precisely why deferring the
+decision costs nothing.
 
 ## Decision — interface surface: HTTP API and MCP, one contract
 
