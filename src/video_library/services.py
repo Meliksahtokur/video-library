@@ -8,6 +8,7 @@ taken it from here, which is how two surfaces start disagreeing.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 from video_library.models import (
     DiscoveredVideo,
@@ -77,6 +78,53 @@ def ingest_video(storage: Storage, video: DiscoveredVideo, *, playlist_id: int) 
         )
         storage.advance_video_state(video_id, VideoState.TRANSCRIPT_PENDING)
     return video_id, created
+
+
+_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_URL_VIDEO_ID = re.compile(r"(?:v=|youtu\.be/|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{11})")
+
+LINK_LIST_REF = "link_list:default"
+
+
+def normalize_video_ref(ref: str) -> str:
+    """Pull the video ID out of a URL or accept a bare ID.
+
+    One video reaching us as a watch URL, a shorts URL and a bare ID must resolve
+    to one row, so normalization happens here rather than in each caller.
+    """
+    ref = ref.strip()
+    if _VIDEO_ID.match(ref):
+        return ref
+    match = _URL_VIDEO_ID.search(ref)
+    if match:
+        return match.group(1)
+    raise SourceRefError(f"unrecognized video reference: {ref!r}")
+
+
+def ingest_refs(storage: Storage, refs: Iterable[str], *, source_ref: str = LINK_LIST_REF) -> SyncReport:
+    """Import videos from a list of URLs/IDs. Idempotent (FR-012).
+
+    Blank lines and `#` comments are skipped so a hand-kept list stays hand-kept.
+    """
+    playlist_id = storage.upsert_playlist(
+        youtube_ref=source_ref, source_type=SourceType.LINK_LIST, title="Imported links"
+    )
+
+    seen = 0
+    new = 0
+    for raw in refs:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        video = DiscoveredVideo(youtube_video_id=normalize_video_ref(line))
+        seen += 1
+        _, created = ingest_video(storage, video, playlist_id=playlist_id)
+        if created:
+            new += 1
+
+    report = SyncReport(seen=seen, new=new, skipped=seen - new, removed=0)
+    storage.record_sync_run(playlist_id=playlist_id, report=report)
+    return report
 
 
 def sync_source(

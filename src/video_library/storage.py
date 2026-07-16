@@ -34,6 +34,15 @@ DEFAULT_LEASE = timedelta(minutes=15)
 
 
 @dataclass(frozen=True, slots=True)
+class StoredTranscript:
+    id: int
+    transcript_hash: str
+    language: str
+    is_generated: bool
+    segments: list[Segment]
+
+
+@dataclass(frozen=True, slots=True)
 class Job:
     id: int
     job_type: str
@@ -168,6 +177,30 @@ class Storage:
             )
             return cur.rowcount
 
+    def video_identity(self, video_id: int) -> tuple[str, int | None] | None:
+        """The YouTube ID plus the known duration, if we have one.
+
+        The duration is what the truncation guard measures against, so it travels
+        with the identity rather than being fetched separately and forgotten.
+        """
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT youtube_video_id, duration_ms FROM videos WHERE id = %s", (video_id,)
+            )
+            row = cur.fetchone()
+            return None if row is None else (row[0], row[1])
+
+    def set_video_duration(self, video_id: int, duration_ms: int) -> None:
+        """Record a duration learned from a provider, if we did not have one."""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE videos SET duration_ms = %s, updated_at = now()
+                 WHERE id = %s AND duration_ms IS NULL
+                """,
+                (duration_ms, video_id),
+            )
+
     def get_video_state(self, video_id: int) -> VideoState | None:
         with self._conn.cursor() as cur:
             cur.execute("SELECT state FROM videos WHERE id = %s", (video_id,))
@@ -246,6 +279,41 @@ class Storage:
             row = cur.fetchone()
             assert row is not None
             return row[0], row[1]
+
+    def video_title(self, video_id: int) -> str | None:
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT title FROM videos WHERE id = %s", (video_id,))
+            row = cur.fetchone()
+            return None if row is None else row[0]
+
+    def latest_transcript(self, video_id: int) -> StoredTranscript | None:
+        """The most recently retrieved transcript for a video.
+
+        Ordered by retrieval rather than by provider preference: if a manual
+        import or a later fetch replaced an auto caption, that is the one the
+        summary should read.
+        """
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, transcript_hash, language, is_generated, segments
+                  FROM transcripts
+                 WHERE video_id = %s
+                 ORDER BY retrieved_at DESC, id DESC
+                 LIMIT 1
+                """,
+                (video_id,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                return None
+            return StoredTranscript(
+                id=row[0],
+                transcript_hash=row[1],
+                language=row[2],
+                is_generated=row[3],
+                segments=[Segment.from_dict(item) for item in row[4]],
+            )
 
     def get_transcript_segments(self, transcript_id: int) -> list[Segment]:
         with self._conn.cursor() as cur:
@@ -588,6 +656,31 @@ class Storage:
                 """,
                 (retry_in, error_class.value, job_id),
             )
+
+    def defer_queue(
+        self, *, job_type: str, retry_in: timedelta, error_class: ErrorClass
+    ) -> int:
+        """Push back every claimable job of this type. Returns how many moved.
+
+        When a provider blocks, the block is not specific to the job that found
+        it. Deferring only that one job leaves the rest claimable, so the next
+        caller — a cron tick minutes later — walks straight back into the wall
+        and deepens the block. The circuit has to close over the whole queue.
+        """
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE jobs
+                   SET state = 'deferred',
+                       retry_at = GREATEST(retry_at, now() + %s),
+                       error_class = %s,
+                       updated_at = now()
+                 WHERE job_type = %s
+                   AND state = 'pending'
+                """,
+                (retry_in, error_class.value, job_type),
+            )
+            return cur.rowcount
 
     def job_row(self, job_id: int) -> dict[str, Any] | None:
         with self._conn.cursor(row_factory=dict_row) as cur:
