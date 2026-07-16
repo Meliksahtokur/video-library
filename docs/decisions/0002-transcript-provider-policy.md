@@ -13,10 +13,12 @@ fakat upstream değişikliği, block/rate-limit ve kullanım politikası riski t
 
 Kararı 30 videoluk spike sonrasına bırak. Teknik varsayım:
 
-1. `youtube-transcript-api` birincil unofficial adapter;
-2. subtitle-only `yt-dlp` fallback;
-3. ASR yalnız açık opt-in;
-4. provider zinciri allowlist ile dar başlar.
+1. `youtube-transcript-api` ve subtitle-only `yt-dlp` eşit koşullarda ölçülür;
+2. primary/fallback sırası sonuç görülmeden sabitlenmez;
+3. browser companion problemli videolar için kullanıcı tetikli recovery'dir;
+4. hosted transcript API yalnız ölçülmüş ölçek ihtiyacında adapter olarak girer;
+5. ASR yalnız açık opt-in;
+6. provider zinciri allowlist ile dar başlar.
 
 ## Karar kapısı
 

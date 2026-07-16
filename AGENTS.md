@@ -2,6 +2,9 @@
 
 Bu repo bağımsız `video-library` servisidir.
 
+Kanonik ürün ve teknik kapsam `SPEC.md` içindedir. Bir değişiklik spec veya
+Accepted ADR ile çelişiyorsa önce karar dokümanı güncellenir.
+
 ## Sınırlar
 
 - `tools-bank` runtime bağımlılığı ekleme. Yalnız geliştirme/review
@@ -12,6 +15,8 @@ Bu repo bağımsız `video-library` servisidir.
 - Yeni secret, cookie veya tokenı repoya yazma.
 - Unofficial YouTube erişimini sessizce varsayılanlaştırma; provider ve risk
   metadata'sını kalıcılaştır.
+- Muadil proje incelemelerini `muadil-proje-araştırmaları/` altında, proje
+  başına kaynak/commit/lisans ve exact file/function kanıtıyla tut.
 
 ## Uygulama ilkeleri
 
@@ -23,6 +28,8 @@ Bu repo bağımsız `video-library` servisidir.
   sürümü saklanır.
 - LLM yalnız mevcut taxonomy ID'lerini seçebilir; uyumsuz içerik proposal olur.
 - Transcript segmentleri timestamp bilgisini korur.
+- Kişisel veri, tam transcript, cookie veya OAuth tokenı test fixture'ı olarak
+  commit etme.
 
 ## Git
 

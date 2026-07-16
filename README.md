@@ -10,9 +10,9 @@ ise geliştirme, araştırma ve review orkestrasyonu için dışarıda kalır.
 
 ## Durum
 
-Proje şu anda tasarım ve transcript-provider araştırması aşamasındadır. İlk
-uygulama kapısı, üçüncü taraf YouTube videolarında altyazı edinme yöntemlerini
-ölçen transcript spike'ıdır.
+Proje şu anda spec ve muadil-proje araştırması aşamasındadır. Kanonik ürün ve
+teknik kapsam [SPEC.md](SPEC.md) içindedir. İlk uygulama kapısı, üçüncü taraf
+YouTube videolarında altyazı edinme yöntemlerini ölçen transcript spike'ıdır.
 
 ## Temel kararlar
 
@@ -26,14 +26,22 @@ uygulama kapısı, üçüncü taraf YouTube videolarında altyazı edinme yönte
   `taxonomy_proposal` üretir.
 - Redis, Celery, Kafka, Temporal ve sürekli çalışan özel daemon MVP kapsamı
   dışındadır.
+- Public/custom playlist discovery için resmi API; Watch Later/private/ad-hoc
+  giriş için browser companion veya doğrudan URL importu hedeflenir.
+- Mimari tek kullanıcıyla başlar, restartable batch tasarımıyla 10.000 videoya
+  büyüyebilir.
 
 ## Doküman haritası
 
+- [Kanonik spec](SPEC.md)
 - [Mimari](docs/architecture.md)
 - [Transcript edinme politikası ve spike](docs/transcript-acquisition.md)
+- [Acquisition ve ölçek stratejisi](docs/acquisition-and-scale-strategy.md)
 - [Taksonomi ve LLM kontratı](docs/taxonomy.md)
 - [Veri modeli](docs/data-model.md)
 - [MVP yol haritası](docs/roadmap.md)
+- [Portfolio kalite standardı](docs/portfolio-quality.md)
+- [Güvenlik ve gizlilik](docs/security-and-privacy.md)
 - [is-motoru desen envanteri](docs/is-motoru-patterns.md)
 - [Karar kayıtları](docs/decisions/)
 - [Açık kaynak araştırmaları](research/)
@@ -45,6 +53,7 @@ uygulama kapısı, üçüncü taraf YouTube videolarında altyazı edinme yönte
 > Üçüncü taraf videolarda unofficial transcript adapter riskini kabul ediyor
 > muyuz?
 
-Kabul edilirse `youtube-transcript-api` birincil ve `yt-dlp` kontrollü fallback
-adayıdır. Kabul edilmezse kapsam, sahip olunan videolar ile manuel transcript
+Kabul edilirse `youtube-transcript-api` ile subtitle-only `yt-dlp` ölçüm
+sonucuna göre primary/fallback olur. Provider sırası henüz kararlaştırılmamıştır.
+Kabul edilmezse kapsam, sahip olunan videolar ile browser/manual transcript
 importuna iner.

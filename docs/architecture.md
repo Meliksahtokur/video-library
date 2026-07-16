@@ -6,14 +6,17 @@
 bir ingestion ve enrichment servisidir. Dış sistemlerle ilişkisi şöyledir:
 
 ```text
-YouTube playlist metadata
-          |
-          v
-  sync-playlists ------> Postgres <------ library UI / CLI
-          |                  ^
-          v                  |
-   transcript job ----> enrichment job
-       adapters          structured LLM
+YouTube Data API / yt-dlp flat     Browser companion / CLI import
+                 \                         /
+                  \                       /
+                   ---- discovery/intake ----
+                              |
+                              v
+                      Postgres + jobs <------ library UI / CLI
+                              ^
+                              |
+                   transcript -> enrichment
+                     adapters    structured LLM
 ```
 
 `tools-bank` bu akışın parçası değildir. Kod araştırması, implementasyon ve
@@ -29,6 +32,16 @@ değildir. `is-motoru` da bağımlılık değil, yalnız desen kaynağıdır.
 - `playlist_videos` membership durumunu günceller.
 - Yeni veya transcript'i eksik videolar için idempotent iş yaratır.
 - Playlistten çıkarılan videoyu silmez; membership'i `removed` yapar.
+- `Watch Later` resmi API'den okunamadığı için browser/manuel importla
+  tamamlanır.
+
+### Browser companion
+
+- Mevcut YouTube sayfasından video ID/URL'yi loopback ingest endpoint'ine yollar.
+- Direct adapter'ın alamadığı transcripti görünür transcript panelinden
+  timestamp segmentleriyle yakalayabilir.
+- Cookie veya hesap credential'ını servise göndermez.
+- Headless crawler değil, kullanıcı tetikli recovery/intake yüzeyidir.
 
 ### Worker
 
@@ -41,6 +54,8 @@ işi yürütür ve sonucu atomik biçimde kapatır. İş türleri:
 
 Bir çalışma sınırlı sayıda iş aldıktan sonra çıkar. systemd timer veya cron
 worker'ı yeniden çağırır. Böylece ayrı daemon/supervisor gerekmez.
+10.000 videoluk batch aynı protokolde birden fazla worker'la yürüyebilir; global
+ve provider bazlı concurrency policy origin yükünü sınırlar.
 
 ### Transcript adapter'ları
 
@@ -97,9 +112,9 @@ gözlenebilir polling daha güvenlidir:
 2. ardından `worker --once --max-jobs N`;
 3. başarısız işler `retry_at` zamanı geldiğinde sonraki turda alınır.
 
-İleride manuel `POST /sync`, bookmarklet veya UI tetikleyicisi aynı komut/use
-case katmanını çağırabilir. Trigger bir optimizasyondur; periyodik tarama
-doğruluk ağı olarak kalır.
+Manuel `POST /ingest`, browser companion veya UI tetikleyicisi aynı use-case
+katmanını çağırır. Trigger bir optimizasyondur; periyodik tarama doğruluk ağı
+olarak kalır.
 
 ## 5. İdempotency ve concurrency
 

@@ -2,10 +2,20 @@
 
 Her faz bir sonraki fazın harcamasını haklı çıkaran kanıt üretir.
 
-## Faz 0 — Transcript spike
+## Faz 0A — Muadil proje ve provider araştırması
+
+- En yakın açık kaynak projeleri klonla, lisanslarını kaydet.
+- GitNexus + hedefli source inspection ile gerçek execution flow'ları çıkar.
+- Kullanılabilir kod, uyarlanabilir desen ve kaçınılacak yaklaşımı ayır.
+- Direct, browser, hosted API ve ASR yollarını karşılaştır.
+
+Çıkış kapısı: araştırma matrisi ve proje başına rapor tamamlanmış olmalı.
+
+## Faz 0B — Transcript spike
 
 - 30 temsilî video kümesini dondur.
 - `youtube-transcript-api` ve subtitle-only `yt-dlp` adapter prototiplerini dene.
+- Problemli alt kümede browser companion capture prototipini dene.
 - Başarı, hata sınıfı, dil/timestamp, süre ve block/rate-limit ölç.
 - Unofficial erişim için A/B/C politika kararını kaydet.
 
@@ -62,7 +72,7 @@ kalite kazancı gösterirse eklenir.
 ## Faz 6 — Governance ve ergonomi
 
 - 20-30 proposal için batch taxonomy review.
-- Bookmarklet/manual add.
+- Browser companion/manual add.
 - Daha sık trigger veya API.
 - Gerekirse birden çok worker ve outbox/event görünürlüğü.
 
@@ -74,3 +84,11 @@ kalite kazancı gösterirse eklenir.
 - her videoda çoklu LLM agent akışı;
 - baştan vector-only arama;
 - production runtime bağımlılığı olarak tools-bank.
+
+## Portfolio release
+
+- Reproducible local setup ve demo fixture.
+- CI, benchmark ve provider decision raporu.
+- Güncel SPEC/ADR/tehdit modeli.
+- Screenshot veya kısa demo.
+- Public remote/release yalnız kullanıcı onayıyla.

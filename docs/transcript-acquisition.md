@@ -14,11 +14,13 @@ LLM mimarisinden önce provider başarısı ölçülmelidir.
 1. **Cache/import:** Daha önce aynı transcript hash'i alınmışsa dış çağrı yok.
 2. **Official captions adapter:** Yetki ve sahiplik kapsamına uyan videolarda
    resmi yol. Üçüncü taraf genel videolar için çalışacağı varsayılmaz.
-3. **`youtube-transcript-api`:** Transcript odaklı, hafif birincil unofficial
-   aday. Manual/auto ve dil seçimi ayrı metadata olarak saklanır.
-4. **`yt-dlp`:** `--skip-download` ile yalnız subtitle/auto-subtitle alan,
-   kontrollü fallback adayı. Video dosyası varsayılan olarak indirilmez.
-5. **Manuel import / opt-in ASR:** Altyazı yoksa `needs_transcript`. Ses indirip
+3. **Direct adapter A/B:** `youtube-transcript-api` ile subtitle-only `yt-dlp`
+   adayları spike'ta aynı koşullarda ölçülür; sıra önceden sabitlenmez.
+4. **Browser/manual import:** Token-gated veya private kullanıcı akışında
+   kullanıcı tetikli transcript-panel capture/import.
+5. **Hosted transcript adapter:** Yalnız 1.000-10.000 video ölçeğinde ölçülmüş
+   operasyon ihtiyacı varsa opsiyonel.
+6. **Opt-in ASR:** Altyazı yoksa `needs_transcript`. Ses indirip
    Whisper benzeri ASR çalıştırmak maliyet ve hukuki/operasyonel risk nedeniyle
    otomatik varsayılan değildir.
 
@@ -55,6 +57,7 @@ Adapter exception'ları dışarı sızdırmak yerine ortak hata taksonomisine ç
 
 - Cookie/proxy kullanımı MVP varsayılanı değildir.
 - Kullanıcı hesabı cookie'si merkezi servise sessizce bağlanmaz.
+- Browser companion cookie veya credential göndermez; yalnız ID/segment yollar.
 - Video/audio indirme yalnız açık opt-in ile yapılır.
 - Ham provider cevabı sınırsız loglanmaz.
 - Exponential backoff + jitter ve provider bazlı circuit-breaker uygulanır.
@@ -72,7 +75,8 @@ Temsilî küme bilinçli seçilir:
 - farklı yaş ve popülerlik;
 - mümkünse sahip olunan ve üçüncü taraf videolar.
 
-Her videoda `youtube-transcript-api` ve subtitle-only `yt-dlp` denenir. Ölçümler:
+Her videoda `youtube-transcript-api` ve subtitle-only `yt-dlp` bağımsız denenir.
+Problemli küçük alt kümede browser capture ayrıca ölçülür. Ölçümler:
 
 - başarı ve doğru `not_found` oranı;
 - dil/manual-auto doğruluğu;
@@ -98,8 +102,8 @@ dondurulmalıdır; sonuç görüldükten sonra hedef değiştirilmez.
 
 ## 6. Karar seçenekleri
 
-- **A — Unofficial kabul:** `youtube-transcript-api` birincil, `yt-dlp`
-  fallback; ASR opt-in.
+- **A — Unofficial kabul:** iki direct adapter ölçülen sırayla; browser recovery
+  ve ASR opt-in.
 - **B — Official/manual only:** sahip olunan videolar ve manuel transcript
   importu; üçüncü taraf otomasyon yok.
 - **C — Hibrit allowlist:** yalnız açıkça seçilmiş playlist/video kaynaklarında
@@ -107,3 +111,7 @@ dondurulmalıdır; sonuç görüldükten sonra hedef değiştirilmez.
 
 Varsayılan öneri spike sonuçlarına bağlı **C**, kullanım tatmin ediciyse **A**'ya
 genişletmektir.
+
+Detaylı seçenek ve 100/1.000/10.000 ölçek politikası için
+[acquisition-and-scale-strategy.md](acquisition-and-scale-strategy.md) esas
+alınır.
