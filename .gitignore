@@ -16,3 +16,6 @@ build/
 
 # kisisel listeden orneklenen olcum manifesti — repoya girmez
 research/fixtures/transcript-sample-*.json
+
+# agent devir dosyasi — kisisel referans icerir, commit edilmez
+HANDOFF.md
