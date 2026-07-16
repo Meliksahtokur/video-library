@@ -44,7 +44,6 @@ VIDEO_TRANSITIONS: dict[VideoState, frozenset[VideoState]] = {
         {
             VideoState.TRANSCRIPT_READY,
             VideoState.NEEDS_TRANSCRIPT,
-            VideoState.TRANSCRIPT_PENDING,  # a retry re-enters the same state
             VideoState.FAILED_TERMINAL,
         }
     ),
@@ -54,11 +53,7 @@ VIDEO_TRANSITIONS: dict[VideoState, frozenset[VideoState]] = {
         {VideoState.TRANSCRIPT_PENDING, VideoState.TRANSCRIPT_READY}
     ),
     VideoState.ENRICHMENT_PENDING: frozenset(
-        {
-            VideoState.COMPLETE,
-            VideoState.ENRICHMENT_PENDING,
-            VideoState.FAILED_TERMINAL,
-        }
+        {VideoState.COMPLETE, VideoState.FAILED_TERMINAL}
     ),
     # A new transcript for an already-summarized video re-opens it. Nothing else does.
     VideoState.COMPLETE: frozenset({VideoState.TRANSCRIPT_PENDING}),
@@ -71,6 +66,17 @@ class IllegalTransition(ValueError):
 
 
 def check_video_transition(current: VideoState, target: VideoState) -> None:
+    """Refuse a move the machine forbids. Staying put is not a move.
+
+    Re-asserting the state a video is already in is a no-op, and every caller
+    that can run twice needs it to be: an enrichment cache hit re-asserts
+    `complete`, and a retry re-asserts `transcript_pending`. Listing those as
+    explicit self-loops meant each one had to be predicted in advance, and the
+    one that was missed crashed the cheapest path in the system.
+    """
+    if current is target:
+        return
+
     allowed = VIDEO_TRANSITIONS[current]
     if target not in allowed:
         allowed_names = ", ".join(sorted(state.value for state in allowed)) or "nothing"

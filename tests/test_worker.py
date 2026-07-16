@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from video_library.fakes import FakeTranscriptProvider, segments
+from video_library.fakes import FakeLlmProvider, FakeTranscriptProvider, segments
 from video_library.models import (
     DiscoveredVideo,
     ErrorClass,
@@ -25,7 +25,11 @@ from video_library.services import (
     normalize_video_ref,
 )
 from video_library.storage import Storage
-from video_library.worker import fetch_with_chain, run_transcript_worker
+from video_library.worker import (
+    fetch_with_chain,
+    run_enrichment_worker,
+    run_transcript_worker,
+)
 
 pytestmark = pytest.mark.postgres
 
@@ -287,6 +291,136 @@ def test_an_empty_queue_is_not_an_error(storage: Storage) -> None:
 
     assert report.claimed == 0
     assert provider.calls == []
+
+
+# -- enrichment -------------------------------------------------------------
+
+
+def _stored_transcript(storage: Storage, video_id: int, *texts: str) -> None:
+    """Store a transcript and move the video the way the transcript worker would.
+
+    Writing the row without the state changes would leave a video the enrichment
+    worker is not allowed to finish — a shape production never produces.
+    """
+    provider = FakeTranscriptProvider()
+    provider.set_found("x", segments(*texts))
+    storage.save_transcript(video_id=video_id, result=provider.fetch("x", LANGUAGES))
+    storage.advance_video_state(video_id, VideoState.TRANSCRIPT_READY)
+    storage.advance_video_state(video_id, VideoState.ENRICHMENT_PENDING)
+
+
+def _llm_output() -> dict:
+    return {
+        "summary_short": "A short summary.",
+        "summary_detailed": "A longer one.",
+        "sections": [{"start_ms": 0, "end_ms": 5_000, "gist": "g", "topics": ["agents"]}],
+        "topics": ["agents", "pipelines"],
+        "entities": [],
+        "keywords": [],
+        "content_type": "talk",
+        "level": "advanced",
+        "purpose": ["learning"],
+        "language": "en",
+    }
+
+
+def test_enrichment_writes_an_artifact_and_proposals(storage: Storage) -> None:
+    video_id = _seed_video(storage)
+    _stored_transcript(storage, video_id, "hello world", "second line")
+    storage.enqueue(job_type="enrich_video", subject_type="video", subject_id=video_id)
+
+    llm = FakeLlmProvider(_llm_output())
+    report = run_enrichment_worker(storage, llm, max_jobs=5)
+
+    assert (report.written, report.failed) == (1, 0)
+    assert report.proposals == 2
+    assert storage.get_video_state(video_id) is VideoState.COMPLETE
+
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute("SELECT model, provider, prompt_version, output FROM artifacts")
+        model, provider, prompt_version, output = cur.fetchone()  # type: ignore[misc]
+
+    assert (model, provider) == ("fake-model-1", "fake_llm")
+    assert prompt_version  # provenance is not optional
+    assert output["summary_short"] == "A short summary."
+
+
+def test_an_unchanged_transcript_does_not_buy_a_second_llm_call(storage: Storage) -> None:
+    """FR-005, and the reason the whole cache key exists."""
+    video_id = _seed_video(storage)
+    _stored_transcript(storage, video_id, "hello world")
+    storage.enqueue(job_type="enrich_video", subject_type="video", subject_id=video_id)
+
+    llm = FakeLlmProvider(_llm_output())
+    run_enrichment_worker(storage, llm, max_jobs=5)
+
+    # The same work comes round again — a re-scan, a re-run, a cron tick.
+    storage.enqueue(job_type="enrich_video", subject_type="video", subject_id=video_id)
+    second = run_enrichment_worker(storage, llm, max_jobs=5)
+
+    assert second.cached == 1
+    assert second.written == 0
+    assert len(llm.calls) == 1, "the model must not be asked twice about the same transcript"
+
+
+def test_the_same_topic_from_two_videos_merges_into_one_proposal(storage: Storage) -> None:
+    """30 videos naming the same concept must not queue 30 rival rows."""
+    for name in ("vid_a", "vid_b"):
+        video_id = _seed_video(storage, name)
+        _stored_transcript(storage, video_id, f"content of {name}")
+        storage.enqueue(job_type="enrich_video", subject_type="video", subject_id=video_id)
+
+    llm = FakeLlmProvider(_llm_output())
+    report = run_enrichment_worker(storage, llm, max_jobs=5)
+
+    assert report.written == 2
+    assert report.proposals == 2, "two distinct topics, seen twice each"
+
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute("SELECT count(*) FROM taxonomy_proposals")
+        assert cur.fetchone() == (2,)
+        cur.execute("SELECT max(occurrence_count) FROM taxonomy_proposals")
+        assert cur.fetchone() == (2,)
+
+
+def test_enrichment_never_creates_a_taxonomy_node(storage: Storage) -> None:
+    """One video cannot open a category. That is the whole governance rule."""
+    video_id = _seed_video(storage)
+    _stored_transcript(storage, video_id, "hello")
+    storage.enqueue(job_type="enrich_video", subject_type="video", subject_id=video_id)
+
+    run_enrichment_worker(storage, FakeLlmProvider(_llm_output()), max_jobs=5)
+
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute("SELECT count(*) FROM taxonomy_nodes")
+        assert cur.fetchone() == (0,)
+
+
+def test_a_hallucinated_timestamp_fails_the_job_instead_of_being_stored(storage: Storage) -> None:
+    video_id = _seed_video(storage)
+    _stored_transcript(storage, video_id, "hello")
+    storage.enqueue(job_type="enrich_video", subject_type="video", subject_id=video_id)
+
+    bad = _llm_output()
+    bad["sections"] = [{"start_ms": 0, "end_ms": 9_999_999, "gist": "g", "topics": []}]
+    report = run_enrichment_worker(storage, FakeLlmProvider(bad), max_jobs=5)
+
+    assert report.failed == 1
+    assert report.written == 0
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute("SELECT count(*) FROM artifacts")
+        assert cur.fetchone() == (0,)
+
+
+def test_a_video_without_a_transcript_fails_rather_than_calling_the_model(storage: Storage) -> None:
+    video_id = _seed_video(storage)
+    storage.enqueue(job_type="enrich_video", subject_type="video", subject_id=video_id)
+
+    llm = FakeLlmProvider(_llm_output())
+    report = run_enrichment_worker(storage, llm, max_jobs=5)
+
+    assert report.failed == 1
+    assert llm.calls == []
 
 
 # -- ingest -----------------------------------------------------------------

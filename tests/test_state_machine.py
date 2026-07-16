@@ -55,6 +55,12 @@ def test_a_complete_video_cannot_silently_reopen_for_enrichment() -> None:
     check_video_transition(VideoState.COMPLETE, VideoState.TRANSCRIPT_PENDING)
 
 
+def test_re_asserting_the_current_state_is_a_no_op() -> None:
+    """The enrichment cache hit re-asserts `complete`; that path must not raise."""
+    for state in VideoState:
+        check_video_transition(state, state)
+
+
 def test_a_video_that_needed_a_transcript_can_be_rescued() -> None:
     """Manual import and opt-in ASR are the recovery paths; neither may be blocked."""
     check_video_transition(VideoState.NEEDS_TRANSCRIPT, VideoState.TRANSCRIPT_PENDING)
