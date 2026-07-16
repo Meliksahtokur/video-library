@@ -141,6 +141,48 @@ için değerlendirilebilir. Değerlendirme kriterleri:
 TranscriptAPI, Supadata ve DumplingAI bağlantıları listeler; bunlar henüz bu
 proje tarafından doğrulanmış veya seçilmiş değildir.
 
+## 6b. Karar — ölçek eşiği stratejisi (2026-07-16, mutabık)
+
+DIY vs dış servis sorusu "ya/ya da" değil **"önce/sonra"** olarak kapatıldı:
+
+- **Şahsi ve küçük işler (≈30–500 video, ev/residential IP):**
+  `yt-dlp` / `youtube-transcript-api` direct adapter'ları, bounded ardışık
+  çekim + backoff. Araç maliyeti sıfır; bakım `pip install -U` + adapter
+  testleri. Block'un asıl tetiği araç değil IP türüdür: datacenter IP'leri
+  sert bloklanır, ev IP'si ölçülü ardışık yüke çok daha toleranslıdır
+  (Faz 0B spike bunu ölçer).
+- **Büyük/müşteri işleri (binlerce video, sunucudan, teslim tarihi var):**
+  operasyon dışarı alınır — iki eşdeğer yol:
+  (a) **hosted transcript API** `TranscriptProvider` protokolüne adapter
+  olarak takılır (§2 tablosundaki "Hosted transcript API" satırı);
+  (b) direct adapter'lar **ücretli residential proxy / IP rotation servisi**
+  arkasında çalıştırılır. Satın alınan şey ucuzluk değil öngörülebilirliktir:
+  ban riski ve anti-block bakımı vendor'a devredilir.
+- **Sıfırdan custom scraper yazılmaz.** `yt-dlp` zaten topluluk bakımlı
+  custom scraper'dır (Innertube değişikliklerine günler içinde yama); aynı
+  yarışı tek başına koşmak her senaryoda zaman-para kaybıdır. Kendi
+  `captionTracks` adapter'ımız yalnız §3'teki dar koşullarda gündeme gelir.
+
+Fiyat taraması (2026-07 doğrulandı; sürümler değişir, sipariş öncesi tekrar
+bakılır):
+
+| Sağlayıcı | Giriş planı | ~1.000 video maliyeti |
+|---|---|---|
+| TranscriptAPI | $5/ay (1K kredi) | ~$1.5–2.5 |
+| Supadata | $17/ay (3K), $47/ay (30K) | ~$1.6–5.7 |
+| youtube-transcript.io | $9/ay | düşük; hafif özellik seti |
+| SearchAPI | $40/ay (~5K arama) | ~$8 — bu iş için pahalı |
+
+Maliyet gerçeği: tipik müşteri işinde (500–2.000 videoluk kanal) transcript
+edinme $1–12 iken aynı işin LLM özetleme maliyeti $30–150 aralığındadır;
+transcript katmanı toplam maliyetin **%1–5'idir**. Bütçe planında darboğaz
+LLM tarafındadır, edinme tarafı değil.
+
+Riskler: hosted transcript API'ler de aynı gri-alan scraping'ini yapar ve
+kapanabilir — adapter zinciri bu yüzden tek vendor'a bağlanmaz; scrape
+edilmiş verinin müşteriye tesliminin hukuki tarafı araçtan bağımsız olarak iş
+sözleşmesinde ele alınır.
+
 ## 7. Ölçek planı
 
 ### 100 video

@@ -19,7 +19,10 @@ LLM mimarisinden önce provider başarısı ölçülmelidir.
 4. **Browser/manual import:** Token-gated veya private kullanıcı akışında
    kullanıcı tetikli transcript-panel capture/import.
 5. **Hosted transcript adapter:** Yalnız 1.000-10.000 video ölçeğinde ölçülmüş
-   operasyon ihtiyacı varsa opsiyonel.
+   operasyon ihtiyacı varsa opsiyonel. Ölçek eşiği kararı (2026-07-16): şahsi/
+   küçük işler direct adapter'larla, büyük/müşteri işleri hosted API veya
+   ücretli residential proxy ile —
+   bkz. [acquisition-and-scale-strategy.md §6b](acquisition-and-scale-strategy.md).
 6. **Opt-in ASR:** Altyazı yoksa `needs_transcript`. Ses indirip
    Whisper benzeri ASR çalıştırmak maliyet ve hukuki/operasyonel risk nedeniyle
    otomatik varsayılan değildir.
