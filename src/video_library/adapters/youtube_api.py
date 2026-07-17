@@ -1,8 +1,9 @@
 """The `youtube-transcript-api` adapter — the primary provider (ADR-0002).
 
-Primary on ban surface, not speed: it reaches the timedtext endpoint in about two
-requests per video, against yt-dlp's four or more, because it does not pull the
-full player response it does not need.
+Primary on ban surface, not speed: it reaches timedtext in three requests per
+video — GET `/watch` to scrape the InnerTube API key, POST `/youtubei/v1/player`
+as the ANDROID client, then GET the caption `baseUrl` — while yt-dlp still issues
+more requests for captions.
 """
 
 from __future__ import annotations

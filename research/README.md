@@ -20,6 +20,15 @@ Expected outputs:
 - the transcript spike sample and measurement plan;
 - the spike results and the ADR-0002 decision.
 
+Current taxonomy research:
+
+- [`youtube-captions-taxonomy-2026/`](youtube-captions-taxonomy-2026/) contains
+  the source-labeled acquisition and taxonomy research, its verification report,
+  and the installed-source correction record;
+- [`taxonomy-v1/`](taxonomy-v1/) contains the semantically matched Markdown and
+  JSON review drafts. The draft is flat and unfrozen; unresolved labels remain
+  proposals rather than taxonomy data.
+
 ## Rerunning the Phase 0B measurement
 
 When the local gitignored fixture is available, prepare and run the measurement

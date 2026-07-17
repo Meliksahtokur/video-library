@@ -32,6 +32,28 @@ these independent axes:
 Entities/keywords are not taxonomy nodes. They may be normalized, but no
 governance gate opens for each new entity.
 
+### Semantic assignment policy
+
+Topic assignment follows the substantive meaning of the content, not merely the
+speaker's chosen label. The raw timestamped transcript and its provenance preserve
+what the speaker actually said; normalization never rewrites that evidence.
+
+- A passing product mention is an entity mention, not automatically a topic.
+- A section may carry multiple topics when it substantively covers multiple
+  concepts. Section topics may be specific and multi-label.
+- Video-level topics are a compressed set of roughly 3–5 broad, library-level
+  concepts, not a union of every section label.
+- When an existing canonical taxonomy ID fits, the model selects that ID. Content
+  that does not fit becomes a proposal; the model never silently creates a node.
+- Weak evidence does not justify inferring a different meaning. Ambiguous mappings
+  remain proposals or require review.
+
+Conceptual scope does not imply storage hierarchy. For example,
+`Multi-agent orchestration` is narrower than `Multi-agent systems`, and
+`Agentic coding` is narrower than `Agentic engineering`, while flat v1 may keep
+all of them as independent nodes. Parent-child relationships are introduced only
+through a separate, reviewed taxonomy decision.
+
 ## 2. Identity and versioning
 
 - Every `taxonomy_node` carries an immutable ID and a readable slug.

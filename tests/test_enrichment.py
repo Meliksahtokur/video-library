@@ -132,6 +132,26 @@ def test_the_prompt_carries_title_and_duration() -> None:
     assert "1:30" in prompt
 
 
+def test_topic_language_is_canonical_english_independent_of_output_language() -> None:
+    prompt = build_prompt(
+        segments("sample transcript"),
+        title="Foreign-Language Talk",
+        duration_ms=60_000,
+        output_language="Turkish",
+    )
+
+    assert "Both video-level and per-section `topics` are taxonomy keys" in prompt
+    assert "Always use canonical English concept names" in prompt
+    assert "regardless of the transcript language or requested output language" in prompt
+    assert "Prefer 3–5 broad, library-level topics per video" in prompt
+    assert "substantive meaning" in prompt
+    assert "A passing product mention is not automatically a topic" in prompt
+    assert "these names become proposals, never canonical nodes" in prompt
+    assert "Do not infer a more specific or different meaning from weak evidence" in prompt
+    assert "Write only `summary_detailed` and each section `gist` in Turkish" in prompt
+    assert "Answer in Turkish" not in prompt
+
+
 def test_an_unknown_duration_does_not_break_the_prompt() -> None:
     assert "unknown" in build_prompt(segments("hello"), title=None, duration_ms=None)
 

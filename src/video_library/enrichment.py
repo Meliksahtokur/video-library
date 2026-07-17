@@ -21,7 +21,7 @@ from typing import Any
 from video_library.models import Segment
 
 ARTIFACT_TYPE = "summary"
-PROMPT_VERSION = "2026-07-17.1"
+PROMPT_VERSION = "2026-07-17.3"
 SCHEMA_VERSION = "2026-07-17.1"
 
 # The bootstrap taxonomy version. There are no nodes to select from yet, so this
@@ -114,6 +114,7 @@ OUTPUT_SCHEMA: dict[str, Any] = {
     },
 }
 
+# Topics are taxonomy keys, so canonical English keeps them mergeable across languages.
 _INSTRUCTIONS = """\
 You are indexing a video for a personal knowledge library. Read the transcript \
 below and return JSON matching the provided schema.
@@ -126,14 +127,23 @@ it if it is part of the content; otherwise ignore it.
 2. `sections` is an extraction, not a partition. Only mark stretches that carry \
 real substance. Skip intros, sponsor reads, small talk and tangents entirely — \
 they do not need a section, and the sections do not need to cover the whole video.
-3. A stretch can be about several things at once. List every topic it covers \
-rather than forcing one label.
+3. Assign topics from the substantive meaning of what is discussed, not merely \
+from the speaker's chosen label. A stretch can cover several concepts, so section \
+topics may be specific and multi-label.
 4. `summary_detailed` must be written from the whole transcript, not assembled \
 from the section gists.
-5. `topics` are candidates for a taxonomy that does not exist yet. Use the \
-natural name for the concept, and use the same name for the same concept.
-6. Timestamps must fall inside the transcript's range and increase.
-7. Answer in {language}.
+5. Both video-level and per-section `topics` are taxonomy keys. Always use \
+canonical English concept names, regardless of the transcript language or requested \
+output language. Prefer 3–5 broad, library-level topics per video over many narrow \
+ones, and use the same name for the same concept. During this bootstrap pass these \
+names become proposals, never canonical nodes.
+6. Put people, products, and frameworks in `entities`. A passing product mention \
+is not automatically a topic. Add a topic only when the content substantively \
+discusses the broader concept.
+7. Do not infer a more specific or different meaning from weak evidence. Keep an \
+ambiguous concept broad rather than guessing.
+8. Timestamps must fall inside the transcript's range and increase.
+9. Write only `summary_detailed` and each section `gist` in {language}.
 
 Video title: {title}
 Video duration: {duration}
