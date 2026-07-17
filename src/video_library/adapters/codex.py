@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_MODEL = "gpt-5.6-sol"
+DEFAULT_REASONING_EFFORT = "high"
 DEFAULT_TIMEOUT_SECONDS = 300
 
 
@@ -79,12 +80,21 @@ class CodexLlmProvider:
         *,
         executable: str | Path | None = None,
         timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
-        reasoning_effort: str | None = None,
+        reasoning_effort: str = DEFAULT_REASONING_EFFORT,
     ) -> None:
         self.model = model
         self._executable = find_executable(executable)
         self._timeout = timeout_seconds
         self._reasoning_effort = reasoning_effort
+
+    @property
+    def model_options(self) -> dict[str, Any]:
+        """The settings this provider will actually send. Stored as provenance.
+
+        Every knob that changes the output has to be reported here, or the
+        artifact records a model without recording what the model was told.
+        """
+        return {"reasoning_effort": self._reasoning_effort, "recorded": "observed"}
 
     def structured_output(self, prompt: str, schema: dict[str, Any]) -> CodexResponse:
         with tempfile.TemporaryDirectory(prefix="video-library-llm-") as temporary:
@@ -104,8 +114,10 @@ class CodexLlmProvider:
                 "-o", str(output_path),
                 "-",  # the prompt arrives on stdin: a transcript is far too big for argv
             ]
-            if self._reasoning_effort:
-                command[-1:-1] = ["-c", f"model_reasoning_effort={self._reasoning_effort}"]
+            # Always sent, never omitted. Leaving the flag off does not mean
+            # "default" — it means codex reads ~/.codex/config.toml, so the output
+            # would depend on a machine-local file we neither control nor record.
+            command[-1:-1] = ["-c", f"model_reasoning_effort={self._reasoning_effort}"]
             command[-1:-1] = ["-m", self.model]
 
             try:

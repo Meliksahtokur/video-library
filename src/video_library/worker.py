@@ -269,6 +269,7 @@ def process_enrichment_job(
         schema_version=SCHEMA_VERSION,
         taxonomy_version=BOOTSTRAP_TAXONOMY_VERSION,
         output=output,
+        model_options=llm.model_options,
         input_tokens=response.input_tokens,
         output_tokens=response.output_tokens,
     )

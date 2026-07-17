@@ -8,6 +8,7 @@ core checks the model's claims against our own data.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -169,3 +170,42 @@ def test_garbage_lines_do_not_break_usage_parsing() -> None:
     )
 
     assert _usage(events) == (5, 1)
+
+
+def test_the_reasoning_effort_flag_is_always_sent(monkeypatch, tmp_path) -> None:
+    """Omitting the flag does not mean "default" — it means codex reads
+    ~/.codex/config.toml, so the artifact would depend on a machine-local file
+    this project neither controls nor records. Two machines, same prompt,
+    silently different answers.
+    """
+    from video_library.adapters.codex import DEFAULT_REASONING_EFFORT, CodexLlmProvider
+
+    seen: dict[str, list[str]] = {}
+
+    class _Completed:
+        returncode = 0
+        stdout = json.dumps({"type": "turn.completed", "usage": {}})
+        stderr = ""
+
+    def _fake_run(command, **kwargs):
+        seen["command"] = command
+        # codex writes the structured answer to the path given by -o
+        Path(command[command.index("-o") + 1]).write_text("{}", encoding="utf-8")
+        return _Completed()
+
+    monkeypatch.setattr("video_library.adapters.codex.subprocess.run", _fake_run)
+    provider = CodexLlmProvider(executable=tmp_path / "codex")
+    provider.structured_output("a prompt", {})
+
+    command = seen["command"]
+    assert "-c" in command
+    assert f"model_reasoning_effort={DEFAULT_REASONING_EFFORT}" in command
+
+
+def test_model_options_report_what_was_actually_sent() -> None:
+    """The artifact records `model`; a model without its settings is half a record."""
+    from video_library.adapters.codex import CodexLlmProvider
+
+    provider = CodexLlmProvider(executable="/nonexistent/codex", reasoning_effort="low")
+
+    assert provider.model_options == {"reasoning_effort": "low", "recorded": "observed"}

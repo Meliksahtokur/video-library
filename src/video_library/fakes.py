@@ -106,8 +106,14 @@ class FakeLlmProvider:
 
     name = "fake_llm"
 
-    def __init__(self, output: dict | None = None, model: str = "fake-model-1") -> None:
+    def __init__(
+        self,
+        output: dict | None = None,
+        model: str = "fake-model-1",
+        model_options: dict | None = None,
+    ) -> None:
         self.model = model
+        self.model_options = model_options or {"reasoning_effort": "fake", "recorded": "observed"}
         self._output = output or {}
         self.calls: list[str] = []
 

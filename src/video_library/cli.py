@@ -13,7 +13,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from video_library import db
-from video_library.adapters.codex import DEFAULT_MODEL, CodexLlmProvider
+from video_library.adapters.codex import (
+    DEFAULT_MODEL,
+    DEFAULT_REASONING_EFFORT,
+    CodexLlmProvider,
+)
 from video_library.adapters.youtube_api import YouTubeTranscriptApiProvider
 from video_library.adapters.yt_dlp import YtDlpSubtitleProvider
 from video_library.models import SourceType
@@ -52,6 +56,11 @@ def _build_parser() -> argparse.ArgumentParser:
     worker.add_argument("--once", action="store_true", default=True, help=argparse.SUPPRESS)
     worker.add_argument("--queue", choices=["transcript", "enrichment"], default="transcript")
     worker.add_argument("--model", default=DEFAULT_MODEL, help="LLM model for the enrichment queue")
+    worker.add_argument(
+        "--reasoning-effort",
+        default=DEFAULT_REASONING_EFFORT,
+        help="Reasoning effort, always sent explicitly and stored with the artifact",
+    )
     worker.add_argument("--max-jobs", type=int, default=10)
     worker.add_argument(
         "--languages",
@@ -116,7 +125,7 @@ def _run(args: argparse.Namespace) -> int:
         if args.command == "worker" and args.queue == "enrichment":
             report = run_enrichment_worker(
                 storage,
-                CodexLlmProvider(model=args.model),
+                CodexLlmProvider(model=args.model, reasoning_effort=args.reasoning_effort),
                 max_jobs=args.max_jobs,
                 owner=args.owner,
                 commit=conn.commit,

@@ -55,6 +55,11 @@ class LlmProvider(Protocol):
     name: str
     model: str
 
+    @property
+    def model_options(self) -> dict[str, Any]:
+        """Settings that change the output and so must be stored with it."""
+        ...
+
     def structured_output(
         self,
         prompt: str,

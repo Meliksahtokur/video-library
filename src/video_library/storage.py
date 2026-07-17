@@ -337,6 +337,7 @@ class Storage:
         schema_version: str,
         taxonomy_version: str,
         output: dict[str, Any],
+        model_options: dict[str, Any] | None = None,
         input_tokens: int | None = None,
         output_tokens: int | None = None,
     ) -> tuple[int, bool]:
@@ -346,9 +347,9 @@ class Storage:
                 INSERT INTO artifacts (
                     video_id, artifact_type, input_hash, model, provider,
                     prompt_version, schema_version, taxonomy_version, output,
-                    input_tokens, output_tokens
+                    model_options, input_tokens, output_tokens
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (video_id, artifact_type, input_hash, prompt_version,
                              taxonomy_version)
                     DO NOTHING
@@ -364,6 +365,7 @@ class Storage:
                     schema_version,
                     taxonomy_version,
                     json.dumps(output),
+                    json.dumps(model_options or {}),
                     input_tokens,
                     output_tokens,
                 ),
