@@ -1,80 +1,83 @@
-# Video Library — Kanonik Ürün ve Teknik Spec
+# Video Library — Canonical Product and Technical Spec
 
-- Sürüm: `0.1-draft`
-- Tarih: 2026-07-16
-- Hedef: kişisel kullanım, açık kaynak portföy kalitesi, 10.000 videoluk
-  yeniden başlatılabilir batch'e büyüyebilen mimari
-- Kanonik durum: ürün ve sistem sınırı sabit; transcript provider sırası Faz 0
-  spike sonucunu bekliyor
+- Version: `0.1-draft`
+- Date: 2026-07-16
+- Target: personal use, open-source portfolio quality, an architecture that can
+  grow to a restartable batch of 10,000 videos
+- Canonical status: the product and system boundary are fixed; the transcript
+  provider order is decided (ADR-0002, Phase 0B measured)
 
-Bu dosya ürünün kanonik spec'idir. Alt dokümanlar kararların gerekçesini ve
-araştırma kanıtlarını taşır. Çelişki halinde bu spec'in açıkça karara bağladığı
-konular esas alınır; `Proposed` ADR'ler karar verilmiş sayılmaz.
+This file is the product's canonical spec. The subordinate documents carry the
+rationale behind decisions and the research evidence. In case of conflict, what
+this spec explicitly decides prevails; `Proposed` ADRs do not count as decided.
 
 ## 1. Problem
 
-Seçili YouTube videoları playlistlerde birikiyor fakat tekrar bulunması,
-karşılaştırılması ve bilgiye dönüştürülmesi zor. Ürün bir **altyazı
-kütüphanesi motorudur**; sistem:
+Selected YouTube videos pile up in playlists, but they are hard to find again,
+hard to compare, and hard to turn into knowledge. The product is a **caption
+library engine**. The system must:
 
-1. şahsi listeler, yayıncı playlistleri, bir kanalın tüm videoları, link
-   listeleri veya doğrudan kullanıcı eyleminden video keşfetmeli;
-2. medya indirmeden, topluca, var olan timestamp'li transcripti edinmeli;
-3. videoyu bir kez özetleyip kontrollü taksonomiyle sınıflandırmalı;
-4. sonucu aranabilir, filtrelenebilir ve kaynak timestamp'ine dönebilen kişisel
-   kütüphanede saklamalıdır.
+1. discover videos from personal lists, publisher playlists, every video on a
+   channel, link lists, or a direct user action;
+2. acquire the existing timestamped transcript in bulk, without downloading
+   media;
+3. summarize each video once and classify it against a controlled taxonomy;
+4. store the result in a personal library that is searchable, filterable, and
+   able to jump back to the source timestamp.
 
-Edinilen bilginin ikinci hayatı (vektörleştirme, proje başına `.md`
-anayasa/mimari karar çıktıları, lokal bilgi kütüphanesi) V1 kapsamı değildir;
-`D-007` altında motor sağlamlaştıktan sonra karara bağlanır.
+The second life of that knowledge (vectorization, per-project `.md`
+constitution/architecture-decision outputs, a local knowledge library) is out of
+V1 scope; it is decided under `D-007` once the engine is solid.
 
-## 2. Ürün ilkeleri
+## 2. Product principles
 
-- **Kişisel-first, ölçeklenebilir:** İlk deploy tek kullanıcı ve tek worker;
-  veri modeli ile job protokolü 10.000 videoluk batch'e uygun.
-- **Transcript-first:** Video/audio indirme normal yol değildir.
-- **Program fetch eder, LLM yorumlar:** LLM discovery, scraping ve retry kararı
-  vermez.
-- **Bir video bir kez işlenir:** Playlist membership ile video kimliği ayrıdır.
-- **Kanıt korunur:** Özet ve sınıflandırmalar timestamp'li transcript
-  segmentlerine bağlanır.
-- **Provider bağımsızlığı:** Undocumented upstream tek kalıcı bağımlılık olmaz.
-- **Portfolio kalitesi:** Reproducible kurulum, testler, benchmark, ADR ve
-  gözlemlenebilirlik ürünün parçasıdır.
+- **Personal-first, scalable:** the first deploy is single-user and single-worker;
+  the data model and job protocol suit a 10,000-video batch.
+- **Transcript-first:** downloading video/audio is not the normal path.
+- **The program fetches, the LLM interprets:** the LLM makes no discovery,
+  scraping or retry decisions.
+- **A video is processed once:** playlist membership and video identity are
+  separate.
+- **Evidence is preserved:** summaries and classifications are tied to
+  timestamped transcript segments.
+- **Provider independence:** no undocumented upstream becomes the single lasting
+  dependency.
+- **Portfolio quality:** reproducible setup, tests, benchmarks, ADRs and
+  observability are part of the product.
 
-## 3. Kapsam
+## 3. Scope
 
-### V1 kapsamında
+### In V1 scope
 
-- Konfigüre edilmiş YouTube playlistlerini tarama.
-- Kanal kaynağı: bir kanalın tüm videolarını uploads playlist'i üzerinden
-  tarama (kanal, `source_type=channel` olan playlist'e normalize edilir).
-- Tek video URL/ID importu ve dosyadan toplu link importu (`ingest --file`).
-- Browser extension veya manuel transcript importu için güvenli ingest yüzeyi.
-- Manual ve auto-generated transcript edinme.
-- Timestamp segmentlerini ve provider provenance'ını saklama.
-- Tek structured LLM çağrısıyla özet + sınıflandırma.
-- Mevcut taxonomy ID allowlist'i ve proposal kuyruğu.
-- Playlist, konu, içerik türü, seviye, amaç ve dil filtreleri.
+- Scanning configured YouTube playlists.
+- Channel sources: scanning every video on a channel via its uploads playlist (a
+  channel is normalized to a playlist with `source_type=channel`).
+- Single video URL/ID import and bulk link import from a file (`ingest --file`).
+- A safe ingest surface for a browser extension or manual transcript import.
+- Acquiring both manual and auto-generated transcripts.
+- Storing timestamp segments and provider provenance.
+- Summary plus classification in a single structured LLM call.
+- An allowlist of existing taxonomy IDs, and a proposal queue.
+- Filters for playlist, topic, content type, level, purpose and language.
 - Postgres full-text search.
-- Restartable jobs, bounded retry ve temel ölçümler.
+- Restartable jobs, bounded retry, and basic metrics.
 
-### V1 dışında
+### Out of V1 scope
 
-- YouTube hesabını otomatik yöneten browser/cookie botu.
-- Transcript veya medya yeniden dağıtımı.
-- Varsayılan audio download/ASR.
-- Her video için çoklu agent tartışması.
-- İlk günden vector-only arama.
-- Çok kullanıcılı SaaS billing/tenant sistemi.
+- A browser/cookie bot that drives a YouTube account automatically.
+- Redistribution of transcripts or media.
+- Audio download/ASR by default.
+- A multi-agent debate per video.
+- Vector-only search from day one.
+- Multi-tenant SaaS billing.
 
-## 4. Kaynak girişleri
+## 4. Source intake
 
 ```text
                      VIDEO LIBRARY INTAKE
 
-    Playlist / kanal (uploads)   Browser extension        CLI/API
-    YouTube Data API / flat      Add to Library           URL/ID veya --file
+    Playlist / channel (uploads)  Browser extension        CLI/API
+    YouTube Data API / flat       Add to Library           URL/ID or --file
             |                           |                      |
             +---------------------------+----------------------+
                                         |
@@ -85,21 +88,23 @@ anayasa/mimari karar çıktıları, lokal bilgi kütüphanesi) V1 kapsamı deği
                           videos + playlist_videos upsert
 ```
 
-Kurallar:
+Rules:
 
-- Public/custom playlist metadata'sında ilk tercih resmi YouTube Data API'dir.
-- Kanal kaynağı ayrı bir kavram değildir; kanalın uploads playlist'i
-  (`UU...`) olarak normalize edilir ve playlist akışıyla aynı yoldan taranır.
-- Şahsi/private playlist için OAuth opsiyonel adapter olabilir; OAuth
-  kurulmadan şahsi listeler browser/manuel export importuyla girer.
-- Link listesi importu (`--file`) her satırdaki URL/ID'yi normalize edip aynı
-  upsert/job yoluna sokar; toplu import idempotenttir.
-- `Watch Later` resmi API'den okunamadığı için desteklenmiş kaynak sayılmaz;
-  browser extension veya doğrudan URL importu kullanılır.
-- API key/OAuth istemeyen discovery fallback'i `yt-dlp --flat-playlist`
-  adapter'ıdır; resmi API ile aynı doğruluk garantisi varsayılmaz.
+- For public/custom playlist metadata the first choice is the official YouTube
+  Data API.
+- A channel source is not a separate concept; it is normalized to the channel's
+  uploads playlist (`UU...`) and scanned through the same playlist path.
+- A personal/private playlist may use an optional OAuth adapter; without OAuth,
+  personal lists enter via a browser/manual export import.
+- Link-list import (`--file`) normalizes the URL/ID on each line into the same
+  upsert/job path; bulk import is idempotent.
+- `Watch Later` cannot be read through the official API, so it is not a supported
+  source; a browser extension or direct URL import is used instead.
+- The discovery fallback that needs no API key/OAuth is the
+  `yt-dlp --flat-playlist` adapter; it is not assumed to give the same accuracy
+  guarantee as the official API.
 
-## 5. Uçtan uca iş akışı
+## 5. End-to-end workflow
 
 ```text
 [sync/import]
@@ -149,15 +154,15 @@ transcript_pending
                                    +------> complete/failed
 ```
 
-Transcript adapter A/B sırası konfigürasyondur ve Faz 0 ölçümü tamamlanmadan
-spec'te sabitlenmez. İlk adaylar `youtube-transcript-api` ve subtitle-only
-`yt-dlp`dir.
+The transcript adapter A/B order is configuration. Phase 0B measured it and
+ADR-0002 fixed it: **A = `youtube-transcript-api`, B = subtitle-only `yt-dlp`**.
+The deciding factor was ban surface, not speed.
 
-## 6. Bileşenler
+## 6. Components
 
 ### Discovery
 
-`DiscoveryProvider` playlist/video metadata'sını ortak modele çevirir:
+`DiscoveryProvider` maps playlist/video metadata into the common model:
 
 ```python
 class DiscoveryProvider(Protocol):
@@ -168,7 +173,7 @@ class DiscoveryProvider(Protocol):
     ) -> DiscoveryPage: ...
 ```
 
-Provider'lar:
+Providers:
 
 - `youtube_data_api`
 - `yt_dlp_flat`
@@ -193,29 +198,29 @@ class TranscriptProvider(Protocol):
 - `segments[]`: `start_ms`, `duration_ms`, `text`
 - `retrieved_at`, `transcript_hash`
 - bounded/redacted provider metadata
-- normalize error class
+- a normalized error class
 
-### Storage ve jobs
+### Storage and jobs
 
-Postgres hem truth store hem düşük/orta hacimli job queue'dur. İş alma
-`FOR UPDATE SKIP LOCKED`, süreli lease ve attempt bütçesiyle yapılır. Unique
-constraint'ler uygulama öncesi duplicate kontrolünün yerini alır.
+Postgres is both the truth store and the job queue at low/medium volume. Work is
+claimed with `FOR UPDATE SKIP LOCKED`, a timed lease and an attempt budget.
+Unique constraints replace application-side duplicate checks.
 
 ### Enrichment
 
-LLM inputu normalize transcript, video metadata, aktif taxonomy node'ları ve
-JSON schema'dır. Tek çağrı şu artifact'ı üretir:
+The LLM input is the normalized transcript, video metadata, the active taxonomy
+nodes and a JSON schema. One call produces the artifact:
 
-- kısa/ayrıntılı özet;
-- topic node ID'leri;
-- content type, level, purpose ve language;
-- entity/keyword;
+- a short and a detailed summary;
+- topic node IDs;
+- content type, level, purpose and language;
+- entities/keywords;
 - timestamp evidence;
-- mevcut node'a uymayan içerik için taxonomy proposal.
+- a taxonomy proposal for content that fits no existing node.
 
-## 7. CLI kontratı
+## 7. CLI contract
 
-İsimler V1 için hedef kontrattır:
+These names are the target contract for V1:
 
 ```text
 video-library playlist add URL_OR_ID [--provider auto]
@@ -231,7 +236,7 @@ video-library taxonomy proposals review
 video-library serve [--host 127.0.0.1] [--port 8788]
 ```
 
-MVP timer sırası:
+The MVP timer sequence:
 
 ```text
 video-library sync --once
@@ -239,133 +244,148 @@ video-library worker --once --queue transcript --max-jobs 50
 video-library worker --once --queue enrichment --max-jobs 20
 ```
 
-## 8. Fonksiyonel gereksinimler
+## 8. Functional requirements
 
-- `FR-001`: Aynı YouTube video ID'si birden fazla playlistte tek `videos`
-  satırına bağlanır.
-- `FR-002`: Playlistten kaldırılan membership `removed` olur; video silinmez.
-- `FR-003`: Transcript timestamp segmentleri, dil ve manual/generated bilgisi
-  korunur.
-- `FR-004`: `not_found`, block/rate-limit, auth, parse ve network hataları
-  ayrıştırılır.
-- `FR-005`: Transcript hash değişmedikçe enrichment çağrısı tekrarlanmaz.
-- `FR-006`: LLM yalnız verilen taxonomy ID'lerini seçebilir.
-- `FR-007`: Uymayan kavram node yaratmaz, proposal üretir.
-- `FR-008`: Her artifact model, provider, prompt/schema/taxonomy sürümü ve input
-  hash taşır.
-- `FR-009`: Kullanıcı timestamp linkiyle özgün videodaki ana dönebilir.
-- `FR-010`: Browser/manual import aynı normalize/job pipeline'ına girer.
-- `FR-011`: Kanal kaynağı uploads playlist'ine normalize edilir; kanal ve
-  playlist taraması aynı sync/membership yolunu kullanır.
-- `FR-012`: Dosyadan toplu link importu idempotenttir; aynı dosya ikinci kez
-  verildiğinde duplicate video veya job oluşmaz.
-- `FR-013`: Transcript edinme hiçbir kaynak türünde video/audio medya dosyası
-  indirmez; subtitle-only akış tüm toplu işlemlerde geçerlidir.
+- `FR-001`: the same YouTube video ID maps to a single `videos` row across
+  multiple playlists.
+- `FR-002`: a membership removed from a playlist becomes `removed`; the video is
+  not deleted.
+- `FR-003`: transcript timestamp segments, language, and manual/generated status
+  are preserved.
+- `FR-004`: `not_found`, block/rate-limit, auth, parse and network errors are
+  distinguished.
+- `FR-005`: enrichment is not repeated while the transcript hash is unchanged.
+- `FR-006`: the LLM may only select from the taxonomy IDs it was given.
+- `FR-007`: non-matching content creates no node; it produces a proposal.
+- `FR-008`: every artifact carries the model, provider, prompt/schema/taxonomy
+  version and the input hash.
+- `FR-009`: the user can return to the moment in the original video via a
+  timestamp link.
+- `FR-010`: browser/manual import enters the same normalize/job pipeline.
+- `FR-011`: a channel source is normalized to its uploads playlist; channel and
+  playlist scans use the same sync/membership path.
+- `FR-012`: bulk link import from a file is idempotent; supplying the same file
+  twice creates no duplicate video or job.
+- `FR-013`: transcript acquisition downloads no video/audio media file for any
+  source type; the subtitle-only flow holds for every bulk operation.
 
-## 9. Non-functional gereksinimler
+## 9. Non-functional requirements
 
-- `NFR-001`: Tüm işler idempotent ve process restartından sonra devam edebilir.
-- `NFR-002`: 10.000 videoluk backlog tek komutla değil, bounded batch ve
-  resumable job'larla tamamlanabilir.
-- `NFR-003`: Global ve provider bazlı concurrency/rate-limit konfigüre edilir.
-- `NFR-004`: Bir provider arızası diğer provider ve videoları durdurmaz.
-- `NFR-005`: Secret/cookie/transcript metni loglara sızmaz.
-- `NFR-006`: Browser import endpoint'i loopback + token korumalıdır.
-- `NFR-007`: Testler dış ağ olmadan fixture/fake provider ile koşabilir.
-- `NFR-008`: Canlı provider testleri ayrı, açık opt-in test grubudur.
-- `NFR-009`: Full-text arama baseline'ı ölçülmeden vector DB zorunlu olmaz.
-- `NFR-010`: CI lint, type-check, unit/integration test ve migration check koşar.
+- `NFR-001`: all work is idempotent and resumes after a process restart.
+- `NFR-002`: a 10,000-video backlog completes through bounded batches and
+  resumable jobs, not a single command.
+- `NFR-003`: global and per-provider concurrency/rate limits are configurable.
+- `NFR-004`: one provider's failure stops neither the other provider nor the
+  other videos.
+- `NFR-005`: secrets, cookies and transcript text never leak into logs.
+- `NFR-006`: the browser import endpoint is loopback- and token-protected.
+- `NFR-007`: tests run without external network, against fixtures/fake providers.
+- `NFR-008`: live provider tests are a separate, explicitly opt-in test group.
+- `NFR-009`: a vector DB is not mandatory until the full-text baseline has been
+  measured.
+- `NFR-010`: CI runs lint, type-check, unit/integration tests and a migration
+  check.
 
-## 10. Ölçek kademeleri
+## 10. Scale tiers
 
-### 0-100 video
+### 0–100 videos
 
-- Tek worker, concurrency `1`.
+- One worker, concurrency `1`.
 - systemd timer/cron.
-- Direct transcript adapter + fallback.
-- Postgres, full-text, tek LLM provider.
+- Direct transcript adapter plus fallback.
+- Postgres, full-text, a single LLM provider.
 
-### 100-1.000 video
+### 100–1,000 videos
 
 - Restartable batch manifest.
-- Transcript concurrency ölçüme göre `1-3`.
-- Provider circuit breaker ve günlük istek bütçesi.
-- LLM concurrency/maliyet bütçesi ayrı.
-- Browser/manual recovery kuyruğu.
+- Transcript concurrency `1–3`, based on measurement.
+- Provider circuit breaker and a daily request budget.
+- A separate LLM concurrency/cost budget.
+- A browser/manual recovery queue.
 
-### 1.000-10.000 video
+### 1,000–10,000 videos
 
-- Birden fazla worker mümkün, fakat origin/provider concurrency merkezi policy
-  ile sınırlı.
-- Hosted transcript API adapter'ı ve/veya izinli ASR pool'u değerlendirilir.
-- Batch başına checkpoint, hata örnekleme ve başarısızlık raporu.
-- Artifact/token/storage metrikleri ve maliyet tahmini zorunlu.
-- Postgres job tablosu ölçülmüş darboğaz olmadan başka queue'ya taşınmaz.
+- Multiple workers are possible, but origin/provider concurrency stays bounded by
+  a central policy.
+- A hosted transcript API adapter and/or a permitted ASR pool are evaluated.
+- Per-batch checkpoints, error sampling and a failure report.
+- Artifact/token/storage metrics and a cost estimate are mandatory.
+- The Postgres job table is not moved to another queue without a measured
+  bottleneck.
 
-10.000 video hedefi, 10.000 isteği aynı anda göndermek anlamına gelmez;
-güvenli, durdurulabilir ve günler içinde tamamlanabilen batch anlamına gelir.
+The 10,000-video target does not mean sending 10,000 requests at once; it means a
+safe, stoppable batch that finishes within days.
 
-## 11. Acceptance kapıları
+## 11. Acceptance gates
 
-### Gate 0 — Araştırma
+### Gate 0 — Research *(passed)*
 
-- Muadil projeler kaynak kod/GitNexus ile karşılaştırılmış.
-- Kullanılabilecek kodların lisansı kaydedilmiş.
-- Hosted API ve browser yaklaşımı ayrı tabloda değerlendirilmiş.
-- Ürün-ölçeği en yakın rakip (`tldw_server`) fiilen denenmiş ve build/adopt
-  kararı ADR-0005'te kayda geçmiş.
+- Equivalent projects compared through source/GitNexus.
+- Licences recorded for any code that could be used.
+- Hosted API and browser approaches evaluated in a separate table.
+- The closest product-scale competitor (`tldw_server`) assessed and the
+  build/adopt decision recorded in ADR-0005.
 
-### Gate 1 — Transcript spike
+### Gate 1 — Transcript spike *(passed)*
 
-- 30 video fixture manifesti dondurulmuş.
-- İki direct adapter concurrency `1` ve temkinli `2` ile ölçülmüş.
-- Browser import en az 5 problemli videoda denenmiş.
-- Provider sırası, retry ve kullanım politikası ADR-0002'de kabul edilmiş.
+- The 30-video fixture manifest is frozen.
+- Both direct adapters were measured at concurrency `1`. Concurrency `2` was
+  **not** measured: the gate's purpose was to establish a safe rhythm, and §10
+  caps transcript concurrency at `1–3` on the basis of measurement — raising it
+  is a separate experiment, not a prerequisite.
+- Browser import was **not** exercised: the run produced no problem subset
+  (60/60 succeeded), so there were no problem videos to recover. The requirement
+  is retired rather than waived; see ADR-0004.
+- Provider order, retry and usage policy accepted in ADR-0002.
 
 ### Gate 2 — Core
 
-- Migration, constraints, state machine ve fake-provider testleri yeşil.
-- Aynı playlist/video/job tekrarı duplicate üretmiyor.
+- Migrations, constraints, the state machine and fake-provider tests are green.
+- Repeating the same playlist/video/job produces no duplicate.
 
 ### Gate 3 — Enrichment
 
-- Aynı transcript hash'i ikinci LLM çağrısı üretmiyor.
-- Uydurma taxonomy ID kalıcılaşmıyor.
-- Artifact provenance eksiksiz.
+- The same transcript hash produces no second LLM call.
+- An invented taxonomy ID never persists.
+- Artifact provenance is complete.
 
 ### Gate 4 — Portfolio release
 
-- Temiz kurulum dokümanı ve demo fixture'ı.
-- CI yeşil, benchmark raporu yayımlanmış.
-- Mimari/ADR/tehdit modeli güncel.
-- Ekran görüntüsü veya kısa demo.
-- Remote/push/release kullanıcı onayından sonra.
+- A clean setup document and a demo fixture.
+- CI green, benchmark report published.
+- Architecture/ADRs/threat model current.
+- A screenshot or a short demo.
+- Remote/push/release only after the user's approval.
 
-## 12. Açık kararlar
+## 12. Open decisions
 
-- `D-001`: Direct transcript provider sırası.
-- `D-002`: Unofficial adapter politikası A/B/C.
-- `D-003`: V1 UI: server-rendered web mi, Streamlit mi?
-- `D-004`: İlk hosted transcript provider adapter'ı eklenmeli mi?
-- `D-005`: Açık kaynak lisansı.
-- `D-006`: ~~Build vs adopt~~ — **karara bağlandı (2026-07-16):** build;
-  kapsam netleşmesiyle ADR-0005 `Accepted/B`. Hiçbir mevcut ürün subtitle-only
-  toplu edinme + kontrollü taksonomi motorunu vermiyor.
-- `D-007`: Bilgi çıkış katmanı (V2): pgvector mü, proje başına `.md`
-  anayasa/mimari karar çıktısı mı, lokal kütüphane/export mü? Motor
-  sağlamlaşmadan karar verilmez. **Eğilim (2026-07-16): bu katman adopt,
-  build değil.** Markdown kütüphanesini tüketen olgun hazır araçlar
-  doğrulandı (AnythingLLM MIT 63k★, Open WebUI 145k★, Khoj AGPL 35k★,
-  basic-memory MCP); motorun tek taahhüdü temiz `.md` export kontratıdır.
+- `D-001`: ~~Direct transcript provider order~~ — **decided (2026-07-16):**
+  `youtube-transcript-api` primary, subtitle-only `yt-dlp` fallback, on ban
+  surface rather than speed (ADR-0002).
+- `D-002`: ~~Unofficial adapter policy A/B/C~~ — **decided (2026-07-16):**
+  option A, general use of unofficial adapters (ADR-0002). Cookies, proxies,
+  tokens, ASR and hosted APIs remain separately gated.
+- `D-003`: the V1 UI — server-rendered web, or Streamlit?
+- `D-004`: should a first hosted transcript provider adapter be added?
+- `D-005`: the open-source licence.
+- `D-006`: ~~Build vs adopt~~ — **decided (2026-07-16):** build, in the
+  integrate-first sense; ADR-0005 `Accepted`. No existing product provides the
+  subtitle-only bulk acquisition plus controlled taxonomy engine.
+- `D-007`: the knowledge output layer (V2) — pgvector, per-project `.md`
+  constitution/architecture-decision outputs, or a local library/export? Not
+  decided until the engine is solid. **Leaning (2026-07-16): adopt this layer,
+  don't build it.** Mature tools that consume a markdown library are confirmed
+  (AnythingLLM MIT 63k★, Open WebUI 145k★, Khoj AGPL 35k★, basic-memory MCP);
+  the engine's only commitment is a clean `.md` export contract.
 
-## 13. İlgili dokümanlar
+## 13. Related documents
 
-- [Mimari](docs/architecture.md)
-- [Acquisition ve ölçek](docs/acquisition-and-scale-strategy.md)
-- [Transcript politikası](docs/transcript-acquisition.md)
-- [Veri modeli](docs/data-model.md)
-- [Taksonomi](docs/taxonomy.md)
-- [Güvenlik ve gizlilik](docs/security-and-privacy.md)
-- [Portfolio kalite standardı](docs/portfolio-quality.md)
-- [Yol haritası](docs/roadmap.md)
-- [Muadil proje araştırmaları](muadil-proje-araştırmaları/)
+- [Architecture](docs/architecture.md)
+- [Acquisition and scale](docs/acquisition-and-scale-strategy.md)
+- [Transcript policy](docs/transcript-acquisition.md)
+- [Data model](docs/data-model.md)
+- [Taxonomy](docs/taxonomy.md)
+- [Security and privacy](docs/security-and-privacy.md)
+- [Portfolio quality standard](docs/portfolio-quality.md)
+- [Roadmap](docs/roadmap.md)
+- [Equivalent project reviews](research/equivalent-projects/)

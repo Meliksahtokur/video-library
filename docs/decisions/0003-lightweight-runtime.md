@@ -1,17 +1,17 @@
-# ADR-0003: Hafif polling ve Postgres job tablosu
+# ADR-0003: Lightweight polling and a Postgres job table
 
-- Durum: Accepted
-- Tarih: 2026-07-16
+- Status: Accepted
+- Date: 2026-07-16
 
-## Karar
+## Decision
 
-MVP; `sync-playlists --once` ve `worker --once` komutlarından, tek Postgres'ten
-ve günde 1-2 systemd timer/cron çağrısından oluşur. Redis, Celery, Kafka,
-Temporal ve özel bir daemon eklenmez.
+The MVP consists of `sync-playlists --once` and `worker --once` commands, a
+single Postgres, and one or two systemd timer/cron invocations per day. No Redis,
+Celery, Kafka, Temporal, or bespoke daemon is added.
 
-## Gerekçe
+## Rationale
 
-Beklenen kişisel kütüphane ölçeğinde doğruluk; queue throughput'undan daha
-önemlidir. Postgres unique constraint, lease ve retry alanları hem idempotency
-hem operatör görünürlüğü sağlar. Daha ağır runtime yalnız ölçülmüş backlog veya
-latency ihtiyacı oluşursa değerlendirilir.
+At the expected personal-library scale, correctness matters more than queue
+throughput. Postgres unique constraints plus lease and retry columns give both
+idempotency and operator visibility. A heavier runtime is reconsidered only if a
+measured backlog or latency requirement appears.

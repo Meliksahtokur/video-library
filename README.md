@@ -1,63 +1,94 @@
 # Video Library
 
-Bir **altyazı kütüphanesi motoru**: şahsi listeler, yayıncı playlistleri, bir
-kanalın tüm videoları veya verilen link listelerinden medya indirmeden topluca
-altyazı alan; videoları tek bir yapılandırılmış LLM çağrısıyla özetleyip
-kontrollü taksonomiyle sınıflandıran ve aranabilir kişisel bir bilgi kütüphanesi
-oluşturan küçük, bağımsız servis. Bilginin ikinci hayatı (vektörleştirme,
-proje başına `.md` çıktılar, lokal kütüphane) V2 kararıdır (`D-007`).
+A **caption library engine**: a small, standalone service that acquires captions
+in bulk — without downloading media — from personal lists, publisher playlists,
+every video on a channel, or a supplied list of links; summarizes each video in a
+single structured LLM call, classifies it against a controlled taxonomy, and
+builds a searchable personal knowledge library. What happens to that knowledge
+next (vectorization, per-project `.md` outputs, a local library) is a V2 decision
+(`D-007`).
 
-Bu proje `tools-bank` veya `is-motoru` içinde çalışan bir modül değildir.
-`is-motoru`dan yalnız kanıtlanmış tasarım desenlerini ödünç alır; `tools-bank`
-ise geliştirme, araştırma ve review orkestrasyonu için dışarıda kalır.
+This project is not a module running inside `tools-bank` or `is-motoru`. It
+borrows only proven design patterns from `is-motoru`; `tools-bank` stays outside
+it, used for development, research and review orchestration.
 
-## Durum
+## Status
 
-Proje şu anda spec ve muadil-proje araştırması aşamasındadır. Kanonik ürün ve
-teknik kapsam [SPEC.md](SPEC.md) içindedir. İlk uygulama kapısı, üçüncü taraf
-YouTube videolarında altyazı edinme yöntemlerini ölçen transcript spike'ıdır.
+The transcript spike is complete and the acquisition policy is decided
+(ADR-0002, option A): captions are acquired through unofficial adapters, with
+`youtube-transcript-api` as primary and subtitle-only `yt-dlp` as fallback. Over
+a frozen 30-video fixture both providers reached 30/30, at a median of 1.63 s and
+8.82 s respectively, with no media files created — see
+[the spike report](research/2026-07-16-transcript-spike-results.md).
 
-## Temel kararlar
+Phases 1 and 2 are in place: the core package, the PostgreSQL schema and the
+idempotency guarantees, plus end-to-end acquisition — fetch, store, summarize —
+and deterministic source-sync counts. A 30-video library has been processed end
+to end (30/30 transcripts and 30/30 structured summaries persisted), and the
+first-pass topic candidates are gathered for taxonomy induction; freezing
+taxonomy v1 is the next step. 102 tests run against a real PostgreSQL.
 
-- Tek servis, tek Postgres ve başlangıçta tek worker.
-- Playlist senkronizasyonu günde 1-2 kez systemd timer veya cron ile yapılır.
-- Video birden çok playlistte olsa bile yalnız bir kez işlenir.
-- Transcript değişmedikçe LLM yeniden çağrılmaz.
-- Bir video için özet ve tüm sınıflandırmalar tek structured-output çağrısında
-  üretilir.
-- LLM yalnız mevcut taksonomi ID'lerini seçer; yeni kategori açmak yerine
-  `taxonomy_proposal` üretir.
-- Redis, Celery, Kafka, Temporal ve sürekli çalışan özel daemon MVP kapsamı
-  dışındadır.
-- Public/custom playlist discovery için resmi API; Watch Later/private/ad-hoc
-  giriş için browser companion veya doğrudan URL importu hedeflenir.
-- Mimari tek kullanıcıyla başlar, restartable batch tasarımıyla 10.000 videoya
-  büyüyebilir.
+**A read-only browser viewer is under construction.** Today the interface is the
+CLI (and SQL for reading summaries); a thin HTTP façade plus a browser panel is
+being built so the library can be browsed without the terminal.
 
-## Doküman haritası
+Canonical product and technical scope live in [SPEC.md](SPEC.md).
 
-- [Kanonik spec](SPEC.md)
-- [Mimari](docs/architecture.md)
-- [Transcript edinme politikası ve spike](docs/transcript-acquisition.md)
-- [Acquisition ve ölçek stratejisi](docs/acquisition-and-scale-strategy.md)
-- [Taksonomi ve LLM kontratı](docs/taxonomy.md)
-- [Veri modeli](docs/data-model.md)
-- [MVP yol haritası](docs/roadmap.md)
-- [Portfolio kalite standardı](docs/portfolio-quality.md)
-- [Güvenlik ve gizlilik](docs/security-and-privacy.md)
-- [is-motoru desen envanteri](docs/is-motoru-patterns.md)
-- [Karar kayıtları](docs/decisions/)
-- [Açık kaynak araştırmaları](research/)
-- [Muadil proje araştırmaları](muadil-proje-araştırmaları/)
+## Quick start
 
-## Bir sonraki kapı
+Requires Python 3.12+ and a PostgreSQL you can create a database in.
 
-30 temsilî videoluk transcript spike tamamlanıp şu karar verilmelidir:
+```bash
+createdb video_library
+uv venv .venv --python 3.12
+uv pip install --python .venv/bin/python -e .
 
-> Üçüncü taraf videolarda unofficial transcript adapter riskini kabul ediyor
-> muyuz?
+export VIDEO_LIBRARY_DSN=postgresql:///video_library
+.venv/bin/video-library migrate
+.venv/bin/video-library source-add UC_channel_id_here --type channel
+.venv/bin/video-library source-list
+```
 
-Kabul edilirse `youtube-transcript-api` ile subtitle-only `yt-dlp` ölçüm
-sonucuna göre primary/fallback olur. Provider sırası henüz kararlaştırılmamıştır.
-Kabul edilmezse kapsam, sahip olunan videolar ile browser/manual transcript
-importuna iner.
+To run the tests, point them at a database they are allowed to wipe:
+
+```bash
+createdb video_library_test
+uv pip install --python .venv/bin/python -e ".[dev]"
+VIDEO_LIBRARY_TEST_DSN=postgresql:///video_library_test .venv/bin/python -m pytest
+```
+
+The Postgres-backed tests skip cleanly when `VIDEO_LIBRARY_TEST_DSN` is unset.
+
+## Core decisions
+
+- One service, one Postgres, and initially one worker.
+- Source sync runs once or twice a day via a systemd timer or cron.
+- A video is processed once even if it appears in several playlists.
+- The LLM is not called again unless the transcript changed.
+- A video's summary and all of its classifications come from a single
+  structured-output call.
+- The LLM may only select existing taxonomy IDs; instead of inventing a category
+  it emits a `taxonomy_proposal`.
+- Redis, Celery, Kafka, Temporal and any long-running bespoke daemon are outside
+  the MVP.
+- Discovery uses the official API for public/custom playlists; Watch
+  Later/private/ad-hoc entry is served by direct URL import, with a browser
+  companion deferred until a case needs it (ADR-0004).
+- The architecture starts single-user and grows to 10,000 videos on a
+  restartable-batch design.
+
+## Document map
+
+- [Canonical spec](SPEC.md)
+- [Architecture](docs/architecture.md)
+- [Transcript acquisition policy and spike](docs/transcript-acquisition.md)
+- [Acquisition and scale strategy](docs/acquisition-and-scale-strategy.md)
+- [Taxonomy and the LLM contract](docs/taxonomy.md)
+- [Data model](docs/data-model.md)
+- [MVP roadmap](docs/roadmap.md)
+- [Portfolio quality standard](docs/portfolio-quality.md)
+- [Security and privacy](docs/security-and-privacy.md)
+- [is-motoru pattern inventory](docs/is-motoru-patterns.md)
+- [Decision records](docs/decisions/)
+- [Open source research](research/)
+- [Equivalent project reviews](research/equivalent-projects/)

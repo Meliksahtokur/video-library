@@ -1,53 +1,76 @@
-# Taksonomi ve LLM Kontratı
+# Taxonomy and the LLM Contract
 
-## 0. İki katmanlı sınıflandırma
+## 0. Two-layer classification
 
-Sınıflandırma iki ayrı katmandır ve karıştırılmaz:
+Classification is two separate layers, and they are never conflated:
 
-1. **Yayıncı katmanı (deterministik, LLM'siz):** kanal/yayıncı bilgisi video
-   metadata'sından gelir (`videos` tablosundaki kanal kimliği). Kütüphane her
-   zaman yayıncıya göre filtrelenebilir; bu katman için LLM çağrısı, taksonomi
-   node'u veya governance gerekmez ve maliyeti sıfırdır.
-2. **İçerik katmanı (LLM, kontrollü):** aşağıdaki eksenler + açık uçlu
-   entity/keyword'ler. Yalnız bu katman LLM çıktısıdır ve allowlist/proposal
-   kurallarına tabidir.
+1. **The publisher layer (deterministic, no LLM):** channel/publisher information
+   comes from the video metadata (the channel identity in the `videos` table).
+   The library can always be filtered by publisher; this layer needs no LLM call,
+   no taxonomy node and no governance, and it costs nothing.
+2. **The content layer (LLM, controlled):** the axes below plus open-ended
+   entities/keywords. Only this layer is LLM output, and only it is subject to the
+   allowlist/proposal rules.
 
-Aynı sorgu iki katmanı birleştirebilir: "X kanalındaki, `AI > Agents` konulu,
-ileri seviye videolar".
+A single query can combine both layers: "advanced videos on `AI > Agents` from
+channel X".
 
-## 1. Eksenler (içerik katmanı)
+## 1. Axes (the content layer)
 
-Taksonomi tek bir kategori alanına sıkıştırılmaz. Her video aşağıdaki bağımsız
-eksenlerde sınıflandırılır:
+The taxonomy is not squeezed into one category field. Each video is classified on
+these independent axes:
 
-| Eksen | Tür | İlk örnekler |
+| Axis | Kind | First examples |
 |---|---|---|
-| Konu ağacı | hiyerarşik, multi-label | `AI > Agents > Orchestration` |
-| İçerik türü | kontrollü enum | tutorial, konuşma, inceleme, haber, araştırma |
-| Seviye | kontrollü enum | başlangıç, orta, ileri |
-| Amaç | kontrollü multi-label | öğrenme, uygulama, referans, karar verme |
-| Dil | kontrollü kod | BCP-47/ISO tabanlı dil kodu |
-| Entity/keyword | açık uçlu | kişiler, ürünler, frameworkler |
+| Topic tree | hierarchical, multi-label | `AI > Agents > Orchestration` |
+| Content type | controlled enum | tutorial, talk, review, news, research |
+| Level | controlled enum | beginner, intermediate, advanced |
+| Purpose | controlled multi-label | learning, application, reference, decision-making |
+| Language | controlled code | a BCP-47/ISO-based language code |
+| Entity/keyword | open-ended | people, products, frameworks |
 
-Entity/keyword'ler taksonomi node'u değildir. Normalize edilebilir fakat her
-yeni entity için governance kapısı açılmaz.
+Entities/keywords are not taxonomy nodes. They may be normalized, but no
+governance gate opens for each new entity.
 
-## 2. Kimlik ve sürümleme
+### Semantic assignment policy
 
-- Her `taxonomy_node` değişmez bir ID ve okunabilir slug taşır.
-- Parent değişimi veya rename ID'yi bozmaz.
-- Her enrichment artifact'ı kullandığı `taxonomy_version`ı saklar.
-- Node'lar silinmez; `active=false` ve gerekirse `replaced_by_id` ile emekliye
-  ayrılır.
-- LLM promptuna yalnız aktif ID, ad, kısa açıklama ve gerekli parent yolu verilir.
+Topic assignment follows the substantive meaning of the content, not merely the
+speaker's chosen label. The raw timestamped transcript and its provenance preserve
+what the speaker actually said; normalization never rewrites that evidence.
 
-## 3. LLM kuralı
+- A passing product mention is an entity mention, not automatically a topic.
+- A section may carry multiple topics when it substantively covers multiple
+  concepts. Section topics may be specific and multi-label.
+- Video-level topics are a compressed set of roughly 3–5 broad, library-level
+  concepts, not a union of every section label.
+- When an existing canonical taxonomy ID fits, the model selects that ID. Content
+  that does not fit becomes a proposal; the model never silently creates a node.
+- Weak evidence does not justify inferring a different meaning. Ambiguous mappings
+  remain proposals or require review.
 
-LLM yalnız verilen mevcut category ID'lerinden seçim yapabilir. Serbest metin
-kategori kabul edilmez. İçerik hiçbir node'a uymuyorsa doğrudan node yaratmaz;
-`taxonomy_proposals` üretir.
+Conceptual scope does not imply storage hierarchy. For example,
+`Multi-agent orchestration` is narrower than `Multi-agent systems`, and
+`Agentic coding` is narrower than `Agentic engineering`, while flat v1 may keep
+all of them as independent nodes. Parent-child relationships are introduced only
+through a separate, reviewed taxonomy decision.
 
-Örnek sadeleştirilmiş çıktı:
+## 2. Identity and versioning
+
+- Every `taxonomy_node` carries an immutable ID and a readable slug.
+- Changing a parent or renaming does not break the ID.
+- Every enrichment artifact stores the `taxonomy_version` it used.
+- Nodes are never deleted; they are retired with `active=false` and, where
+  appropriate, `replaced_by_id`.
+- The LLM prompt receives only active IDs, names, short descriptions and the
+  parent path where needed.
+
+## 3. The LLM rule
+
+The LLM may only choose from the existing category IDs it was given. A free-text
+category is not accepted. If the content matches no node, it does not create one;
+it emits `taxonomy_proposals`.
+
+A simplified example output:
 
 ```json
 {
@@ -69,41 +92,40 @@ kategori kabul edilmez. İçerik hiçbir node'a uymuyorsa doğrudan node yaratma
 }
 ```
 
-Uygulama şu doğrulamaları deterministik yapar:
+The application validates the following deterministically:
 
-- tüm ID'ler gönderilen allowlistte mi;
-- tekil eksenlerde tam bir seçim var mı;
-- timestamp'ler transcript aralığında mı;
-- enum, uzunluk ve adet sınırları geçerli mi;
-- proposal mevcut node'un yalnız yazım varyantı mı.
+- are all IDs in the allowlist that was sent;
+- do the single-valued axes have exactly one selection;
+- are the timestamps within the transcript's range;
+- are the enum, length and count limits satisfied;
+- is the proposal merely a spelling variant of an existing node.
 
-Geçersiz çıktı en fazla bir repair çağrısı alır; sonsuz LLM retry yapılmaz.
+Invalid output gets at most one repair call; there is no unbounded LLM retry.
 
-## 4. Proposal kuyruğu
+## 4. The proposal queue
 
-Bir proposal en az şu alanları taşır:
+A proposal carries at least:
 
-- önerilen ad ve parent ID;
-- kısa kapsam tanımı;
-- video ID ve timestamp kanıtları;
-- model/prompt/taxonomy sürümü;
-- benzer mevcut node ID'leri;
-- occurrence count ve farklı video sayısı;
-- durum: `pending | accepted | merged | rejected`.
+- the proposed name and parent ID;
+- a short scope definition;
+- the video ID and timestamp evidence;
+- the model/prompt/taxonomy version;
+- similar existing node IDs;
+- an occurrence count and the number of distinct videos;
+- a state: `pending | accepted | merged | rejected`.
 
-Aynı normalize ad + parent için proposal'lar birleştirilir. 20-30 güçlü öneri
-biriktiğinde insan veya daha güçlü bir model toplu review yapar. Tek video yeni
-kategori açamaz.
+Proposals with the same normalized name and parent are merged. Once 20–30 strong
+proposals accumulate, a human or a stronger model reviews them in a batch. A
+single video can never open a new category.
 
 ## 5. V1 bootstrap
 
-1. Farklı playlist ve içerik türlerinden 30-50 temsilî video seç.
-2. Transcriptleri al ve standart özet artifact'larını üret.
-3. Güçlü modele yalnız bu örneklerden hiyerarşi önerisi yaptır.
-4. İnsan; node kapsamlarını, aşırı ince dalları ve çakışan eksenleri düzenler.
-5. ID'leri ata, test fixture'ları oluştur ve `taxonomy_version=v1` olarak
-   dondur.
-6. Sonraki değişiklikleri proposal batch'i ve sürümlü migration ile yap.
+1. Pick 30–50 representative videos across different playlists and content types.
+2. Fetch the transcripts and produce the standard summary artifacts.
+3. Have a strong model propose a hierarchy from those samples only.
+4. A human fixes node scopes, over-fine branches and overlapping axes.
+5. Assign IDs, create test fixtures and freeze as `taxonomy_version=v1`.
+6. Make later changes through proposal batches and versioned migrations.
 
-V1'in amacı kusursuz ontoloji değil; istikrarlı filtreleme ve düşük model
-serbestliğidir.
+V1's goal is not a flawless ontology; it is stable filtering and low model
+freedom.

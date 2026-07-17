@@ -1,9 +1,9 @@
-# Mimari
+# Architecture
 
-## 1. Sistem sınırı
+## 1. System boundary
 
-`video-library`, seçili YouTube playlistlerini kaynak olarak izleyen bağımsız
-bir ingestion ve enrichment servisidir. Dış sistemlerle ilişkisi şöyledir:
+`video-library` is a standalone ingestion and enrichment service that watches
+selected YouTube playlists as sources. Its relationship to external systems:
 
 ```text
 YouTube Data API / yt-dlp flat     Browser companion / CLI import
@@ -19,67 +19,72 @@ YouTube Data API / yt-dlp flat     Browser companion / CLI import
                      adapters    structured LLM
 ```
 
-`tools-bank` bu akışın parçası değildir. Kod araştırması, implementasyon ve
-review için kullanılabilir; production executor, scheduler veya event bus
-değildir. `is-motoru` da bağımlılık değil, yalnız desen kaynağıdır.
+`tools-bank` is not part of this flow. It may be used for code research,
+implementation and review; it is not a production executor, scheduler or event
+bus. `is-motoru` is likewise not a dependency, only a source of patterns.
 
-## 2. Bileşenler
+## 2. Components
 
 ### `sync-playlists`
 
-- Konfigüre edilen playlistleri sayfalar halinde tarar.
-- Video metadata'sını upsert eder.
-- `playlist_videos` membership durumunu günceller.
-- Yeni veya transcript'i eksik videolar için idempotent iş yaratır.
-- Playlistten çıkarılan videoyu silmez; membership'i `removed` yapar.
-- `Watch Later` resmi API'den okunamadığı için browser/manuel importla
-  tamamlanır.
+- Scans the configured playlists page by page.
+- Upserts video metadata.
+- Updates `playlist_videos` membership state.
+- Creates idempotent work for new videos or videos missing a transcript.
+- Does not delete a video removed from a playlist; it marks the membership
+  `removed`.
+- `Watch Later` cannot be read through the official API, so it is completed via
+  browser/manual import.
 
 ### Browser companion
 
-- Mevcut YouTube sayfasından video ID/URL'yi loopback ingest endpoint'ine yollar.
-- Direct adapter'ın alamadığı transcripti görünür transcript panelinden
-  timestamp segmentleriyle yakalayabilir.
-- Cookie veya hesap credential'ını servise göndermez.
-- Headless crawler değil, kullanıcı tetikli recovery/intake yüzeyidir.
+- Sends the video ID/URL from the current YouTube page to the loopback ingest
+  endpoint.
+- Can capture, from the visible transcript panel, a transcript the direct adapter
+  could not obtain — with its timestamp segments.
+- Never sends cookies or account credentials to the service.
+- It is a user-triggered recovery/intake surface, not a headless crawler.
+- **Deferred** — the Phase 0B spike produced no problem subset, so it is not
+  built until a real case needs it (ADR-0004).
 
 ### Worker
 
-Başlangıçta tek process ve `--once` modu yeterlidir. Postgres'ten lease alır,
-işi yürütür ve sonucu atomik biçimde kapatır. İş türleri:
+A single process in `--once` mode is enough to begin with. It takes a lease from
+Postgres, runs the work and closes the result atomically. Job types:
 
 - `fetch_transcript`
 - `enrich_video`
-- ileride `index_chunks`
+- later, `index_chunks`
 
-Bir çalışma sınırlı sayıda iş aldıktan sonra çıkar. systemd timer veya cron
-worker'ı yeniden çağırır. Böylece ayrı daemon/supervisor gerekmez.
-10.000 videoluk batch aynı protokolde birden fazla worker'la yürüyebilir; global
-ve provider bazlı concurrency policy origin yükünü sınırlar.
+A run exits after claiming a bounded number of jobs. A systemd timer or cron
+invokes the worker again, so no separate daemon or supervisor is needed. A
+10,000-video batch can run under the same protocol with multiple workers; global
+and per-provider concurrency policy bounds the load on the origin.
 
-### Transcript adapter'ları
+### Transcript adapters
 
-Tek bir provider'a bağımlı olmayan protokol uygularlar. Çıktı; dil, manual/auto
-bilgisi, segment timestamp'leri, ham metin hash'i ve provider kanıtını taşır.
-Detaylar [transcript edinme dokümanında](transcript-acquisition.md).
+They implement a protocol that does not depend on a single provider. The output
+carries the language, manual/auto status, segment timestamps, a hash of the raw
+text and the provider evidence. Details in the
+[transcript acquisition document](transcript-acquisition.md).
 
 ### Enrichment
 
-Transcript normalize edilir ve hash'lenir. Hash, prompt/schema sürümü ve
-taxonomy sürümüyle aynı artifact zaten varsa LLM çağrısı yapılmaz. Aksi halde
-tek structured-output çağrısı şu çıktıları üretir:
+The transcript is normalized and hashed. If an artifact with the same hash,
+prompt/schema version and taxonomy version already exists, no LLM call is made.
+Otherwise a single structured-output call produces:
 
-- kısa ve ayrıntılı özet;
-- konu ağacı node ID'leri;
-- içerik türü, seviye, amaç ve dil;
-- açık uçlu entity/keyword listeleri;
-- taxonomy proposal adayları;
-- güven ve kanıt timestamp'leri.
+- a short and a detailed summary;
+- topic tree node IDs;
+- content type, level, purpose and language;
+- open-ended entity/keyword lists;
+- candidate taxonomy proposals;
+- confidence and evidence timestamps.
 
-Şema doğrulaması ve category-ID kontrolü uygulama katmanında deterministik
-olarak yapılır.
+Schema validation and the category-ID check are done deterministically in the
+application layer.
 
-## 3. Durum makinesi
+## 3. State machine
 
 ```mermaid
 stateDiagram-v2
@@ -98,55 +103,62 @@ stateDiagram-v2
     enrichment_pending --> failed_terminal
 ```
 
-`retryable` tek başına sonraki hedefi kaybetmemelidir; job satırı `job_type` ve
-`retry_at` taşıdığı için doğru aşamaya geri döner. `needs_transcript`, otomatik
-provider zincirinin tükendiği ve manuel import ya da opt-in ASR gerektiği
-anlamına gelir.
+`retryable` must not lose the next target on its own; because the job row carries
+`job_type` and `retry_at`, it returns to the correct stage. `needs_transcript`
+means the automatic provider chain is exhausted and a manual import or opt-in ASR
+is required.
 
-## 4. Tetikleme modeli
+## 4. Invocation model
 
-MVP'de push trigger ana mekanizma yapılmaz. Playlist membership için basit,
-gözlenebilir polling daha güvenlidir:
+The execution model is decided in ADR-0007: **the primary path is an explicit
+trigger**, and every way of running the engine is a different *caller* of that
+same trigger rather than a different program.
 
-1. `sync-playlists --once` günde iki kez;
-2. ardından `worker --once --max-jobs N`;
-3. başarısız işler `retry_at` zamanı geldiğinde sonraki turda alınır.
+For playlist membership, simple and observable polling is the safer discovery
+mechanism. WebSub push is deferred on effort-versus-benefit grounds, not
+feasibility:
 
-Manuel `POST /ingest`, browser companion veya UI tetikleyicisi aynı use-case
-katmanını çağırır. Trigger bir optimizasyondur; periyodik tarama doğruluk ağı
-olarak kalır.
+1. `sync --once` on a cron (or twice a day for a slow-moving source);
+2. then `worker --once --max-jobs N`;
+3. failed work is claimed on a later pass once `retry_at` arrives.
 
-## 5. İdempotency ve concurrency
+A manual `POST /ingest`, the browser companion or a UI trigger all call the same
+use-case layer. Freshness is an optimization; the periodic full reconcile remains
+the correctness net.
+
+## 5. Idempotency and concurrency
 
 - `videos.youtube_video_id` unique.
 - `playlist_videos(playlist_id, video_id)` unique.
 - `transcripts(video_id, language, provider, transcript_hash)` unique.
 - `artifacts(video_id, artifact_type, input_hash, prompt_version,
   taxonomy_version)` unique.
-- Aktif job için mantıksal unique key: `(job_type, subject_type, subject_id,
+- The logical unique key for an active job: `(job_type, subject_type, subject_id,
   input_hash)`.
-- İş alma `FOR UPDATE SKIP LOCKED` ve süreli lease ile yapılır.
-- Upsert ve "yeni mi?" kararı tek Postgres statement/transaction içinde
-  çözülür; önce sorgula sonra insert yarışına güvenilmez.
+- Work is claimed with `FOR UPDATE SKIP LOCKED` and a timed lease.
+- The upsert and the "is this new?" decision resolve within a single Postgres
+  statement/transaction; a query-then-insert race is never relied upon.
 
-## 6. LLM yük politikası
+## 6. LLM load policy
 
-LLM keşif, indirme, retry veya basit dil/provider kararlarında kullanılmaz.
-Yalnız transcript hazır olduğunda içerik yorumlar. Maliyeti azaltan kapılar:
+The LLM is not used for discovery, downloading, retries, or simple
+language/provider decisions. It interprets content only once the transcript is
+ready. The gates that reduce cost:
 
-1. transcript hash değişmediyse çağrı yok;
-2. kısa/boş/kalitesiz transcript deterministik olarak reddedilir;
-3. özet ve sınıflandırma tek çağrıda;
-4. çıktı JSON schema ile sınırlandırılır;
-5. taxonomy proposal'ları tek tek güçlü modele gönderilmez; batch review edilir;
-6. yalnız uzun transcriptlerde deterministik chunk + map/reduce devreye girer.
+1. no call while the transcript hash is unchanged;
+2. a short/empty/low-quality transcript is rejected deterministically;
+3. summary and classification in a single call;
+4. the output is bounded by a JSON schema;
+5. taxonomy proposals are not sent to a strong model one at a time; they are
+   reviewed in batches;
+6. deterministic chunking plus map/reduce engages only for long transcripts.
 
-## 7. Gözlemlenebilirlik
+## 7. Observability
 
-İlk sürümde `sync_runs`, `jobs` ve yapılandırılmış loglar yeterlidir. Temel
-ölçümler: keşfedilen video, transcript başarı oranı/provider, retry nedeni,
-LLM çağrısı ve tokenı, artifact cache hit, toplam gecikme.
+For the first release, `sync_runs`, `jobs` and structured logs are enough. The
+core measurements: videos discovered, transcript success rate per provider, retry
+reason, LLM calls and tokens, artifact cache hits, and total latency.
 
-İleride event kayıtları `video.discovered`, `transcript.ready` ve
-`summary.done` adlarıyla eklenebilir. Bu olaylar observability/outbox içindir;
-executor değildir.
+Later, event records named `video.discovered`, `transcript.ready` and
+`summary.done` may be added. Those events are for observability/outbox; they are
+not an executor.

@@ -1,18 +1,18 @@
-# Ölçüm Fixture'ları (Faz 0B)
+# Measurement Fixtures (Phase 0B)
 
-Transcript spike'ının ölçüm kümesi `transcript-sample-v1.json` dosyasında
-dondurulmuştur. Manifest, kullanıcının kişisel listesinden örneklendiği için
-**repoya konmaz** (gitignored, yalnız lokalde durur); bu dizinde yalnız şema ve
-seçim kriterleri belgelenir. Spike raporları video kimliği içermeden, sınıf
-bazında (başarı oranı, hata sınıfı, gecikme dağılımı) yazılır.
+The transcript spike's measurement set is frozen in `transcript-sample-v1.json`.
+Because the manifest is sampled from the user's personal list, it is **not
+committed** (gitignored, local only); this directory documents only the schema
+and the selection criteria. Spike reports are written without video identities,
+by class (success rate, error class, latency distribution).
 
-## Manifest şeması
+## Manifest schema
 
 ```json
 {
   "fixture_version": "transcript-sample-v1",
   "frozen_at": "YYYY-MM-DD",
-  "source": { "type": "playlist | channel | link_list", "...": "kaynak kimliği (lokal)" },
+  "source": { "type": "playlist | channel | link_list", "...": "source identity (local)" },
   "scenario_coverage": { "channel_bulk_sequential": "...", "known_gaps": ["..."] },
   "thresholds_frozen": {
     "combined_retrieval_success": ">=90%",
@@ -32,23 +32,23 @@ bazında (başarı oranı, hata sınıfı, gecikme dağılımı) yazılır.
 }
 ```
 
-## v1 kümesinin özellikleri (kimliksiz özet)
+## Properties of the v1 set (identifier-free summary)
 
-- 30 video, tamamı **tek kanaldan** — roadmap'in şart koştuğu "tek kanaldan
-  ardışık toplu çekim" senaryosunu kümenin tamamı karşılar; block/rate-limit
-  davranışı 30 videoluk ardışık yük altında ölçülür.
-- Dil: İngilizce; süre aralığı ~16–52 dk; yayın tarihi aralığı ~10 ay.
-- Bilinen boşluklar (v1'de kabul edildi, spike raporunda not düşülür):
-  captionsız video yok, Türkçe içerik yok, 60 dk üzeri video yok,
-  age-restricted durumu doğrulanmadı. Gerekirse `transcript-sample-v2`
-  bu sınıfları ekler.
+- 30 videos, all from **a single channel** — the whole set satisfies the
+  "sequential bulk fetch from one channel" scenario the roadmap requires, so
+  block/rate-limit behaviour is measured under a 30-video sequential load.
+- Language: English; duration range ~16–52 min; publication range ~10 months.
+- Known gaps (accepted for v1 and noted in the spike report): no video without
+  captions, no Turkish content, no video over 60 minutes, and age-restricted
+  status unverified. If needed, `transcript-sample-v2` adds these classes.
 
-## Kurallar
+## Rules
 
-- Eşikler ölçümden **önce** donduruldu; sonuçlara göre değiştirilemez
-  (değişecekse yeni fixture sürümü + gerekçe kaydı gerekir).
-- Aynı fixture sürümü üzerinde tüm adaylar (`youtube-transcript-api`,
-  subtitle-only `yt-dlp`, gerekirse browser companion) ölçülür ki sonuçlar
-  karşılaştırılabilir olsun.
-- Manifest'e video eklemek/çıkarmak fixture sürümünü artırır; `-v1` dosyası
-  dondurulduktan sonra değişmez.
+- The thresholds were frozen **before** the measurement and cannot be changed to
+  match the results (changing them requires a new fixture version plus a recorded
+  rationale).
+- All candidates (`youtube-transcript-api`, subtitle-only `yt-dlp`, and the
+  browser companion if used) are measured on the same fixture version, so the
+  results stay comparable.
+- Adding or removing a video from the manifest bumps the fixture version; once
+  the `-v1` file is frozen it does not change.

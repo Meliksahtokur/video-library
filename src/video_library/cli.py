@@ -1,0 +1,223 @@
+"""The CLI entry point.
+
+This is a façade (ADR-0007): cron, systemd and a future HTTP/MCP surface are
+different *callers* of the same operations, not different programs. It therefore
+parses arguments, calls `services`, and prints — it decides nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from video_library import db
+from video_library.adapters.codex import (
+    DEFAULT_MODEL,
+    DEFAULT_REASONING_EFFORT,
+    CodexLlmProvider,
+)
+from video_library.adapters.youtube_api import YouTubeTranscriptApiProvider
+from video_library.adapters.yt_dlp import YtDlpSubtitleProvider
+from video_library.models import SourceType
+from video_library.services import SourceRefError, add_source, ingest_refs
+from video_library.storage import Storage
+from video_library.worker import run_enrichment_worker, run_transcript_worker
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="video-library", description=__doc__)
+    parser.add_argument(
+        "--dsn",
+        help="PostgreSQL DSN. Defaults to $VIDEO_LIBRARY_DSN.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("migrate", help="apply pending migrations")
+
+    source_add = sub.add_parser("source-add", help="register a playlist or channel source")
+    source_add.add_argument("ref", help="playlist ID (PL.../UU...) or channel ID (UC...)")
+    source_add.add_argument(
+        "--type",
+        dest="source_type",
+        choices=[item.value for item in SourceType],
+        default=SourceType.PLAYLIST.value,
+    )
+    source_add.add_argument("--title")
+
+    sub.add_parser("source-list", help="list registered sources")
+
+    ingest = sub.add_parser("ingest", help="import videos from URLs/IDs or a link-list file")
+    ingest.add_argument("refs", nargs="*", help="video URLs or IDs")
+    ingest.add_argument("--file", dest="links_file", help="file with one URL/ID per line")
+
+    worker = sub.add_parser("worker", help="run one bounded pass over a queue")
+    worker.add_argument("--once", action="store_true", default=True, help=argparse.SUPPRESS)
+    worker.add_argument("--queue", choices=["transcript", "enrichment"], default="transcript")
+    worker.add_argument("--model", default=DEFAULT_MODEL, help="LLM model for the enrichment queue")
+    worker.add_argument(
+        "--reasoning-effort",
+        default=DEFAULT_REASONING_EFFORT,
+        help="Reasoning effort, always sent explicitly and stored with the artifact",
+    )
+    worker.add_argument("--max-jobs", type=int, default=10)
+    worker.add_argument(
+        "--languages",
+        default="en",
+        help="Comma-separated language preference, most preferred first",
+    )
+    worker.add_argument("--owner", default="worker-1")
+
+    sub.add_parser("status", help="show what is actually stored")
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    try:
+        return _run(_build_parser().parse_args(argv))
+    except (db.MigrationError, SourceRefError) as error:
+        # These are the operator's problem, not a bug. A traceback would bury the
+        # one line they need.
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
+def _run(args: argparse.Namespace) -> int:
+    dsn = args.dsn or db.dsn_from_env()
+
+    with db.connect(dsn) as conn:
+        if args.command == "migrate":
+            applied = db.migrate(conn)
+            conn.commit()
+            print("already up to date" if not applied else f"applied: {', '.join(applied)}")
+            return 0
+
+        storage = Storage(conn)
+
+        if args.command == "source-add":
+            source_id = add_source(
+                storage,
+                ref=args.ref,
+                source_type=SourceType(args.source_type),
+                title=args.title,
+            )
+            conn.commit()
+            print(f"source {source_id}")
+            return 0
+
+        if args.command == "ingest":
+            refs = list(args.refs)
+            if args.links_file:
+                refs.extend(Path(args.links_file).read_text("utf-8").splitlines())
+            if not refs:
+                print("error: give at least one URL/ID or --file", file=sys.stderr)
+                return 2
+            report = ingest_refs(storage, refs)
+            conn.commit()
+            print(
+                f"seen {report.seen}  new {report.new}  "
+                f"already present {report.already_present}"
+            )
+            return 0
+
+        if args.command == "worker" and args.queue == "enrichment":
+            report = run_enrichment_worker(
+                storage,
+                CodexLlmProvider(model=args.model, reasoning_effort=args.reasoning_effort),
+                max_jobs=args.max_jobs,
+                owner=args.owner,
+                commit=conn.commit,
+            )
+            print(
+                f"claimed {report.claimed}  summarized {report.written}  "
+                f"already cached {report.cached}  failed {report.failed}  "
+                f"new topic proposals {report.proposals}"
+            )
+            print(
+                f"tokens: {report.input_tokens} in / {report.output_tokens} out"
+            )
+            return 0 if report.failed == 0 else 3
+
+        if args.command == "worker":
+            providers = [
+                YouTubeTranscriptApiProvider(),
+                YtDlpSubtitleProvider(),
+            ]
+            languages = [item.strip() for item in args.languages.split(",") if item.strip()]
+            report = run_transcript_worker(
+                storage,
+                providers,
+                languages=languages,
+                max_jobs=args.max_jobs,
+                owner=args.owner,
+                commit=conn.commit,
+            )
+            print(
+                f"claimed {report.claimed}  stored {report.stored}  "
+                f"not found {report.not_found}  failed {report.failed}  "
+                f"deferred {report.deferred}"
+            )
+            if report.errors:
+                classes = ", ".join(f"{k}: {v}" for k, v in sorted(report.errors.items()))
+                print(f"error classes: {classes}")
+            if report.blocked:
+                # Say it plainly. A run that stopped early but printed a tidy
+                # summary is how a block gets mistaken for a finished batch.
+                print(
+                    f"STOPPED: provider {report.circuit_opened_on} — remaining work "
+                    f"deferred, not failed. Re-run later.",
+                    file=sys.stderr,
+                )
+                return 3
+            return 0
+
+        if args.command == "status":
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                      (SELECT count(*) FROM videos) AS videos,
+                      (SELECT count(*) FROM transcripts) AS transcripts,
+                      (SELECT count(*) FROM artifacts) AS artifacts,
+                      (SELECT count(*) FROM jobs WHERE state IN ('pending','deferred'))
+                        AS jobs_waiting
+                    """
+                )
+                videos, transcripts, artifacts, waiting = cur.fetchone()  # type: ignore[misc]
+                cur.execute("SELECT state, count(*) FROM videos GROUP BY state ORDER BY 1")
+                states = cur.fetchall()
+            print(
+                f"videos {videos}  transcripts {transcripts}  "
+                f"artifacts {artifacts}  jobs waiting {waiting}"
+            )
+            for state, count in states:
+                print(f"  {state:<20} {count}")
+            return 0
+
+        if args.command == "source-list":
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT p.id, p.source_type, p.youtube_ref, p.title,
+                           count(pv.id) FILTER (WHERE pv.state = 'present') AS videos
+                      FROM playlists p
+                      LEFT JOIN playlist_videos pv ON pv.playlist_id = p.id
+                     GROUP BY p.id
+                     ORDER BY p.id
+                    """
+                )
+                rows = cur.fetchall()
+            if not rows:
+                print("no sources registered")
+                return 0
+            for source_id, source_type, ref, title, videos in rows:
+                print(f"{source_id:>4}  {source_type:<9}  {ref:<26}  {videos:>5} videos  {title or ''}")
+            return 0
+
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,286 @@
+{
+  "status": "review_proposal",
+  "frozen": false,
+  "flat_v1": true,
+  "topics": [
+  {
+    "canonical_name": "Multi-agent orchestration",
+    "facet": "orchestration",
+    "absorbs": ["Multi-agent orchestration", "Agent orchestration"],
+    "why_merge": "Both labels denote coordination, task assignment, synchronization, and lifecycle management of agents or subagents.",
+    "conceptual_scope": "Narrower than Multi-agent systems; this does not create a database hierarchy in flat v1.",
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Multi-agent systems",
+    "facet": "orchestration",
+    "absorbs": ["Multi-agent systems"],
+    "why_merge": null,
+    "conceptual_scope": "The broader architectural concept for systems composed of multiple interacting agents, including concerns beyond orchestration.",
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Parallel agent execution",
+    "facet": "orchestration",
+    "absorbs": ["Parallel agents", "Parallel agent execution"],
+    "why_merge": "Both labels denote running independent agent work concurrently; one names the participants and the other names the execution pattern.",
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Hierarchical agent teams",
+    "facet": "orchestration",
+    "absorbs": ["Hierarchical agent teams"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Subagents",
+    "facet": "orchestration",
+    "absorbs": ["Subagents"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Prompt engineering",
+    "facet": "prompting",
+    "absorbs": ["Prompt engineering"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "System prompts",
+    "facet": "prompting",
+    "absorbs": ["System prompts"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "User prompts",
+    "facet": "prompting",
+    "absorbs": ["User prompts"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Reusable prompts",
+    "facet": "prompting",
+    "absorbs": ["Reusable prompts"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Context engineering",
+    "facet": "context",
+    "absorbs": ["Context engineering"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Context-window management",
+    "facet": "context",
+    "absorbs": ["Context-window management"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Persistent agent memory",
+    "facet": "context",
+    "absorbs": ["Persistent agent memory"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Progressive disclosure",
+    "facet": "context",
+    "absorbs": ["Progressive disclosure"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Agent skills",
+    "facet": "agent-capabilities",
+    "absorbs": ["Agent skills"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Agent specialization",
+    "facet": "agent-capabilities",
+    "absorbs": ["Agent specialization", "Specialized agents", "Agent expertise"],
+    "why_merge": "All three labels denote assigning or developing agents around differentiated expertise rather than using interchangeable generalists.",
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Agent autonomy",
+    "facet": "agent-capabilities",
+    "absorbs": ["Agent autonomy"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Agent harnesses",
+    "facet": "tooling-platforms",
+    "absorbs": ["Agent harnesses", "Agent harness customization"],
+    "why_merge": "Customization is currently an aspect of configuring an agent harness, not a durable standalone topic.",
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Agent sandboxing",
+    "facet": "tooling-platforms",
+    "absorbs": ["Agent sandboxes", "Agent sandboxing"],
+    "why_merge": "The labels name the isolated environments and the isolation practice. E2B remains a product entity whose substantive sandbox content maps here; its brand is not absorbed into the topic name.",
+    "entity_mappings": ["E2B"],
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Agent observability",
+    "facet": "tooling-platforms",
+    "absorbs": ["Agent observability"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Model Context Protocol",
+    "facet": "tooling-platforms",
+    "absorbs": ["Model Context Protocol"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Coding agents",
+    "facet": "tooling-platforms",
+    "absorbs": [],
+    "why_merge": "Claude Code and the Pi Coding Agent are preserved as product entities while substantive coding-agent content maps to this shared concept. Product identity alone does not justify a Terminal-native agentic coding topic.",
+    "entity_mappings": ["Claude Code", "Pi Coding Agent"],
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Prompt injection",
+    "facet": "security",
+    "absorbs": ["Prompt injection"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Least privilege",
+    "facet": "security",
+    "absorbs": ["Least privilege"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Trust in AI agents",
+    "facet": "security",
+    "absorbs": ["Trust in AI agents"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Best-of-N sampling",
+    "facet": "economics-scaling",
+    "absorbs": ["Best-of-N sampling"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Token economics",
+    "facet": "economics-scaling",
+    "absorbs": ["Token economics"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Compute scaling",
+    "facet": "economics-scaling",
+    "absorbs": ["Compute scaling"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Model selection",
+    "facet": "economics-scaling",
+    "absorbs": ["Model selection"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Model routing",
+    "facet": "economics-scaling",
+    "absorbs": ["Model routing"],
+    "why_merge": null,
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Agentic engineering",
+    "facet": "workflow-practice",
+    "absorbs": ["Agentic engineering"],
+    "why_merge": null,
+    "conceptual_scope": "The broad engineering discipline for building software with agentic methods.",
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Agentic coding",
+    "facet": "workflow-practice",
+    "absorbs": ["Agentic coding"],
+    "why_merge": null,
+    "conceptual_scope": "The code-focused practice within Agentic engineering; this does not create taxonomy inheritance in flat v1.",
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "AI developer workflows",
+    "facet": "workflow-practice",
+    "absorbs": ["AI developer workflows"],
+    "why_merge": null,
+    "conceptual_scope": "Concrete human-agent development workflows, distinct from the broad discipline and its code-focused practice.",
+    "confidence": "high"
+  },
+  {
+    "canonical_name": "Software factories",
+    "facet": "workflow-practice",
+    "absorbs": ["Software factories"],
+    "why_merge": null,
+    "confidence": "high"
+  }
+  ],
+  "kept_distinct": [
+    {"pair": ["Multi-agent orchestration", "Multi-agent systems"], "reason": "Orchestration is the coordination mechanism; a multi-agent system is the broader architecture that may include coordination, state, communication, and deployment concerns."},
+    {"pair": ["Multi-agent orchestration", "Hierarchical agent teams"], "reason": "Hierarchy is one team topology within the broader orchestration space, not a synonym for orchestration itself."},
+    {"pair": ["Parallel agent execution", "Best-of-N sampling"], "reason": "Parallel execution divides or runs work concurrently; Best-of-N generates multiple candidates specifically to select the best result."},
+    {"pair": ["Hierarchical agent teams", "Subagents"], "reason": "A subagent is a delegated child role or process; a hierarchical team is a multi-level organizational topology and can contain several such relationships."},
+    {"pair": ["Prompt engineering", "Prompt injection"], "reason": "Prompt engineering designs intended instructions; prompt injection is a security attack that subverts those instructions."},
+    {"pair": ["Prompt engineering", "System prompts"], "reason": "Prompt engineering is a practice; a system prompt is one instruction layer that the practice may design."},
+    {"pair": ["System prompts", "User prompts"], "reason": "They occupy different authority and message roles even when both contain instructions."},
+    {"pair": ["Context engineering", "Context-window management"], "reason": "Context engineering decides what information the model receives; window management is the narrower resource problem of fitting and retaining it within model limits."},
+    {"pair": ["Context-window management", "Persistent agent memory"], "reason": "A context window is transient model input; persistent memory survives across calls or sessions and may feed later windows."},
+    {"pair": ["Agent skills", "Agent specialization"], "reason": "Skills are reusable capability packages or procedures; specialization is the assignment or development of differentiated expertise."},
+    {"pair": ["Agent specialization", "Subagents"], "reason": "Specialization describes capability or role differentiation; subagent describes delegation and lifecycle relative to a parent agent."},
+    {"pair": ["Agent harnesses", "Agent sandboxing"], "reason": "A harness supplies the runtime control loop and integrations; sandboxing supplies execution isolation and containment."},
+    {"pair": ["Agent sandboxing", "Least privilege"], "reason": "Sandboxing isolates execution; least privilege limits permissions. They complement each other but are different controls."},
+    {"pair": ["Agent observability", "Trust in AI agents"], "reason": "Observability provides measurements and traces; trust is the broader judgment about whether agent behavior is dependable and acceptable."},
+    {"pair": ["Agentic coding", "Coding agents"], "reason": "Agentic coding is a development practice; coding agents are the tools that may participate in that practice."},
+    {"pair": ["Model selection", "Model routing"], "reason": "Selection chooses a model for a task or system; routing dynamically dispatches individual requests or subtasks according to a policy."},
+    {"pair": ["Compute scaling", "Token economics"], "reason": "Compute scaling concerns resources and performance; token economics concerns consumption, pricing, and budget trade-offs."},
+    {"pair": ["AI developer workflows", "Software factories"], "reason": "Developer workflows organize human-and-tool work; software factories describe a broader production system that industrializes software creation."},
+    {"pair": ["Agentic engineering", "Agentic coding"], "reason": "Agentic engineering is the broad discipline; agentic coding is its code-focused practice. This is a conceptual scope relation, not a v1 database hierarchy."},
+    {"pair": ["Agentic coding", "AI developer workflows"], "reason": "Agentic coding names a practice; AI developer workflows name concrete arrangements of human and agent work that may include more than coding."}
+  ],
+  "entity_mappings": [
+    {"entity": "Claude Code", "canonical_topic": "Coding agents", "rule": "Preserve the product entity; assign the topic only when the content substantively discusses coding agents."},
+    {"entity": "Pi Coding Agent", "canonical_topic": "Coding agents", "rule": "Preserve this exact product identity; do not conflate it with Inflection AI's Pi assistant."},
+    {"entity": "E2B", "canonical_topic": "Agent sandboxing", "rule": "Preserve the provider entity; do not create an E2B-branded topic merely because it represents the category."}
+  ],
+  "unresolved_proposals": [
+    {
+      "source_label": "Product agents",
+      "candidate_meanings": [
+        {"name": "Product-building agents", "scope": "Agents that turn requirements into a working, potentially deployed software product."},
+        {"name": "Product management agents", "scope": "Agents that perform product-management work such as feedback analysis, PRD drafting, and prioritization."}
+      ],
+      "missing_evidence": "The repository contains the recurring label but no source summary or timestamped transcript section that establishes which meaning its occurrences carry.",
+      "handling": "Do not create an ambiguous canonical node and do not guess. Keep the source label unresolved until content evidence supports one meaning; different occurrences may map to different concepts."
+    }
+  ],
+  "open_questions": [
+    "Which meaning does each original Product agents occurrence carry? Resolve this only after source summaries or timestamped transcript evidence are available; until then, keep it unresolved rather than creating a canonical node."
+  ]
+}
