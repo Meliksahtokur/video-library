@@ -9,7 +9,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from video_library.cli import _build_parser
+from video_library.cli import _arguments_with_default, _build_parser
 from video_library.storage import Storage
 from video_library import web
 from video_library.web import create_app, get_connection
@@ -280,6 +280,7 @@ def test_default_database_dependency_blocks_writes(
 
 
 def test_serve_defaults_to_loopback_and_rejects_public_interfaces() -> None:
+    assert _arguments_with_default([]) == ["serve"]
     args = _build_parser().parse_args(["serve"])
     assert args.host == "127.0.0.1"
     assert args.port == 8000

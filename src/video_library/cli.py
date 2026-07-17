@@ -88,12 +88,17 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     try:
-        return _run(_build_parser().parse_args(argv))
+        return _run(_build_parser().parse_args(_arguments_with_default(argv)))
     except (db.MigrationError, SourceRefError) as error:
         # These are the operator's problem, not a bug. A traceback would bury the
         # one line they need.
         print(f"error: {error}", file=sys.stderr)
         return 2
+
+
+def _arguments_with_default(argv: Sequence[str] | None) -> list[str]:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    return arguments or ["serve"]
 
 
 def _run(args: argparse.Namespace) -> int:
