@@ -21,10 +21,16 @@ a frozen 30-video fixture both providers reached 30/30, at a median of 1.63 s an
 8.82 s respectively, with no media files created — see
 [the spike report](research/2026-07-16-transcript-spike-results.md).
 
-Phase 1 is complete: the core package, the Postgres schema and the idempotency
-guarantees are in place, with 56 tests running against a real PostgreSQL.
-Phase 2 — source sync and bulk acquisition — is next, and it is where
-transcripts start being persisted rather than measured and discarded.
+Phases 1 and 2 are in place: the core package, the PostgreSQL schema and the
+idempotency guarantees, plus end-to-end acquisition — fetch, store, summarize —
+and deterministic source-sync counts. A 30-video library has been processed end
+to end (30/30 transcripts and 30/30 structured summaries persisted), and the
+first-pass topic candidates are gathered for taxonomy induction; freezing
+taxonomy v1 is the next step. 102 tests run against a real PostgreSQL.
+
+**A read-only browser viewer is under construction.** Today the interface is the
+CLI (and SQL for reading summaries); a thin HTTP façade plus a browser panel is
+being built so the library can be browsed without the terminal.
 
 Canonical product and technical scope live in [SPEC.md](SPEC.md).
 
