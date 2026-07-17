@@ -720,7 +720,7 @@ class Storage:
             cur.execute(
                 """
                 INSERT INTO sync_runs (
-                    playlist_id, finished_at, seen_count, new_count, skipped_count,
+                    playlist_id, finished_at, seen_count, new_count, already_present_count,
                     removed_count, cursor, error_class, error_summary
                 )
                 VALUES (%s, now(), %s, %s, %s, %s, %s, %s, %s)
@@ -730,7 +730,7 @@ class Storage:
                     playlist_id,
                     report.seen,
                     report.new,
-                    report.skipped,
+                    report.already_present,
                     report.removed,
                     cursor,
                     error_class.value if error_class else None,

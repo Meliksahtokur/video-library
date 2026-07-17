@@ -122,7 +122,7 @@ def ingest_refs(storage: Storage, refs: Iterable[str], *, source_ref: str = LINK
         if created:
             new += 1
 
-    report = SyncReport(seen=seen, new=new, skipped=seen - new, removed=0)
+    report = SyncReport(seen=seen, new=new, already_present=seen - new, removed=0)
     storage.record_sync_run(playlist_id=playlist_id, report=report)
     return report
 
@@ -137,19 +137,29 @@ def sync_source(
 ) -> SyncReport:
     """Scan a source and reconcile it against what we already have.
 
-    Re-scanning months later must be cheap *and* visible: existing videos are
-    skipped without a transcript refetch or an LLM call, and the counts say so
-    rather than leaving the user to infer a silent no-op.
+    Provider pages may overlap, so counts are based on unique video identities,
+    not page entries. ``new`` means new to the library; a known video first seen
+    in this source is ``already_present`` because it needs no transcript job.
+
+    Removals are reconciled only after the provider reaches the end. A bounded
+    partial scan cannot prove that an unseen membership disappeared.
     """
+    if max_pages is not None and max_pages < 1:
+        raise ValueError("max_pages must be at least 1")
+
     seen = 0
     new = 0
     present_ids: list[int] = []
+    seen_video_refs: set[str] = set()
     cursor: str | None = None
     pages = 0
 
     while True:
         page = provider.list_playlist(playlist_ref, cursor)
         for video in page.videos:
+            if video.youtube_video_id in seen_video_refs:
+                continue
+            seen_video_refs.add(video.youtube_video_id)
             seen += 1
             video_id, created = ingest_video(storage, video, playlist_id=playlist_id)
             present_ids.append(video_id)
@@ -161,11 +171,19 @@ def sync_source(
         if cursor is None or (max_pages is not None and pages >= max_pages):
             break
 
-    removed = storage.mark_absent_memberships_removed(
-        playlist_id=playlist_id,
-        present_video_ids=present_ids,
-    )
+    complete = cursor is None
+    removed = 0
+    if complete:
+        removed = storage.mark_absent_memberships_removed(
+            playlist_id=playlist_id,
+            present_video_ids=present_ids,
+        )
 
-    report = SyncReport(seen=seen, new=new, skipped=seen - new, removed=removed)
+    report = SyncReport(
+        seen=seen,
+        new=new,
+        already_present=seen - new,
+        removed=removed,
+    )
     storage.record_sync_run(playlist_id=playlist_id, report=report, cursor=cursor)
     return report

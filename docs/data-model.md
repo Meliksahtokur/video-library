@@ -56,8 +56,10 @@ and the state transition close within the same transaction boundary.
 
 ### `sync_runs`
 
-A source scan's start/end time; seen, added and removed video counts; the cursor
-and a classified error summary.
+A source scan's start/end time; unique identities seen, new to the library,
+already present, and memberships removed; the cursor and a classified error
+summary. `seen = new + already_present`; removals are reconciled only after a
+complete scan.
 
 ### Later: `chunks`
 

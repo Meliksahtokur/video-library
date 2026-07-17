@@ -256,9 +256,23 @@ class DiscoveryPage:
 
 @dataclass(frozen=True, slots=True)
 class SyncReport:
-    """What a re-scan tells the user. Skipping must be visible, not silent."""
+    """Deterministic source-sync counts.
+
+    ``seen`` counts unique video identities returned by the provider in this
+    invocation. ``new`` is the subset inserted into the library for the first
+    time; ``already_present`` is the subset whose identity already existed,
+    even when this is its first membership in the source. ``removed`` counts
+    memberships changed from present to removed after a complete scan.
+    """
 
     seen: int = 0
     new: int = 0
-    skipped: int = 0
+    already_present: int = 0
     removed: int = 0
+
+    def __post_init__(self) -> None:
+        counts = (self.seen, self.new, self.already_present, self.removed)
+        if any(count < 0 for count in counts):
+            raise ValueError("sync report counts must be non-negative")
+        if self.seen != self.new + self.already_present:
+            raise ValueError("seen must equal new plus already_present")

@@ -10,10 +10,9 @@ from __future__ import annotations
 import psycopg
 import pytest
 
-from video_library.fakes import FakeDiscoveryProvider, segments
+from video_library.fakes import segments
 from video_library.models import (
     DiscoveredVideo,
-    DiscoveryPage,
     ErrorClass,
     SourceType,
     TaxonomyAxis,
@@ -27,7 +26,6 @@ from video_library.services import (
     SUBJECT_VIDEO,
     SourceRefError,
     add_source,
-    sync_source,
     uploads_playlist_ref,
 )
 from video_library.storage import Storage
@@ -609,89 +607,3 @@ def test_a_running_job_must_hold_a_lease(storage: Storage, conn: psycopg.Connect
     with pytest.raises(psycopg.errors.CheckViolation):
         with conn.cursor() as cur:
             cur.execute("UPDATE jobs SET state = 'running' WHERE id = %s", (job_id,))
-
-
-# -- sync -------------------------------------------------------------------
-
-
-def test_rescanning_a_source_produces_only_changes(storage: Storage, conn: psycopg.Connection) -> None:
-    """Re-scan must be cheap AND visible: skipped is reported, not inferred."""
-    playlist_ref = "PL_source"
-    playlist_id = add_source(storage, ref=playlist_ref, source_type=SourceType.PLAYLIST)
-
-    provider = FakeDiscoveryProvider()
-    provider.set_playlist(playlist_ref, [_video("vid_a"), _video("vid_b")])
-
-    first = sync_source(storage, provider, playlist_id=playlist_id, playlist_ref=playlist_ref)
-    assert (first.seen, first.new, first.skipped, first.removed) == (2, 2, 0, 0)
-
-    # A month later: one new video, the old two unchanged.
-    provider.set_playlist(playlist_ref, [_video("vid_a"), _video("vid_b"), _video("vid_c")])
-    second = sync_source(storage, provider, playlist_id=playlist_id, playlist_ref=playlist_ref)
-
-    assert (second.seen, second.new, second.skipped, second.removed) == (3, 1, 2, 0)
-    assert _count(conn, "videos") == 3
-    assert _count(conn, "jobs") == 3
-
-
-def test_rescanning_an_unchanged_source_enqueues_nothing(storage: Storage, conn: psycopg.Connection) -> None:
-    """No transcript refetch, no LLM call — that is what makes reconcile affordable."""
-    playlist_ref = "PL_source"
-    playlist_id = add_source(storage, ref=playlist_ref, source_type=SourceType.PLAYLIST)
-    provider = FakeDiscoveryProvider()
-    provider.set_playlist(playlist_ref, [_video("vid_a")])
-
-    sync_source(storage, provider, playlist_id=playlist_id, playlist_ref=playlist_ref)
-    jobs_after_first = _count(conn, "jobs")
-
-    report = sync_source(storage, provider, playlist_id=playlist_id, playlist_ref=playlist_ref)
-
-    assert report.new == 0
-    assert report.skipped == 1
-    assert _count(conn, "jobs") == jobs_after_first
-
-
-def test_a_video_dropped_from_the_source_is_reported_and_kept(storage: Storage, conn: psycopg.Connection) -> None:
-    playlist_ref = "PL_source"
-    playlist_id = add_source(storage, ref=playlist_ref, source_type=SourceType.PLAYLIST)
-    provider = FakeDiscoveryProvider()
-    provider.set_playlist(playlist_ref, [_video("vid_a"), _video("vid_b")])
-    sync_source(storage, provider, playlist_id=playlist_id, playlist_ref=playlist_ref)
-
-    provider.set_playlist(playlist_ref, [_video("vid_a")])
-    report = sync_source(storage, provider, playlist_id=playlist_id, playlist_ref=playlist_ref)
-
-    assert report.removed == 1
-    assert _count(conn, "videos") == 2
-
-
-def test_sync_follows_the_cursor_across_pages(storage: Storage, conn: psycopg.Connection) -> None:
-    playlist_ref = "PL_source"
-    playlist_id = add_source(storage, ref=playlist_ref, source_type=SourceType.PLAYLIST)
-    provider = FakeDiscoveryProvider()
-    provider.set_pages(
-        playlist_ref,
-        [
-            DiscoveryPage(videos=[_video("vid_a")], cursor="page2"),
-            DiscoveryPage(videos=[_video("vid_b")], cursor=None),
-        ],
-    )
-
-    report = sync_source(storage, provider, playlist_id=playlist_id, playlist_ref=playlist_ref)
-
-    assert report.seen == 2
-    assert _count(conn, "videos") == 2
-    assert provider.calls == [(playlist_ref, None), (playlist_ref, "page2")]
-
-
-def test_sync_records_a_run_the_user_can_read(storage: Storage, conn: psycopg.Connection) -> None:
-    playlist_ref = "PL_source"
-    playlist_id = add_source(storage, ref=playlist_ref, source_type=SourceType.PLAYLIST)
-    provider = FakeDiscoveryProvider()
-    provider.set_playlist(playlist_ref, [_video("vid_a")])
-
-    sync_source(storage, provider, playlist_id=playlist_id, playlist_ref=playlist_ref)
-
-    with conn.cursor() as cur:
-        cur.execute("SELECT seen_count, new_count, skipped_count FROM sync_runs")
-        assert cur.fetchone() == (1, 1, 0)

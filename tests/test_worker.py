@@ -439,7 +439,7 @@ def test_ingest_normalizes_urls_and_ids_to_one_video(storage: Storage) -> None:
 
     assert report.seen == 3
     assert report.new == 1
-    assert report.skipped == 2
+    assert report.already_present == 2
 
 
 def test_ingest_is_idempotent_across_runs(storage: Storage) -> None:
@@ -449,7 +449,7 @@ def test_ingest_is_idempotent_across_runs(storage: Storage) -> None:
     second = ingest_refs(storage, refs)
 
     assert (first.new, second.new) == (2, 0)
-    assert second.skipped == 2
+    assert second.already_present == 2
 
     with storage._conn.cursor() as cur:  # noqa: SLF001
         cur.execute("SELECT count(*) FROM videos")

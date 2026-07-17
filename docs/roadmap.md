@@ -110,7 +110,7 @@ types:
 - **Re-scanning is cheap and visible:** when the same source is scanned again
   months later, existing videos (unique `youtube_video_id` plus an unchanged
   transcript hash) are skipped — no transcript refetch, no LLM call — and the
-  user gets a sync summary: seen / new / already present (skipped) / removed
+  user gets a sync summary: seen / new / already present / removed
   counts, from `sync_runs`.
 - The provider chain chosen in Phase 0B.
 

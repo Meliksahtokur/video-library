@@ -118,7 +118,7 @@ def _run(args: argparse.Namespace) -> int:
             conn.commit()
             print(
                 f"seen {report.seen}  new {report.new}  "
-                f"already present {report.skipped}"
+                f"already present {report.already_present}"
             )
             return 0
 
