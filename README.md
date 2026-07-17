@@ -26,11 +26,11 @@ idempotency guarantees, plus end-to-end acquisition — fetch, store, summarize 
 and deterministic source-sync counts. A 30-video library has been processed end
 to end (30/30 transcripts and 30/30 structured summaries persisted), and the
 first-pass topic candidates are gathered for taxonomy induction; freezing
-taxonomy v1 is the next step. 102 tests run against a real PostgreSQL.
+taxonomy v1 is the next step. 109 tests run against a real PostgreSQL.
 
-**A read-only browser viewer is under construction.** Today the interface is the
-CLI (and SQL for reading summaries); a thin HTTP façade plus a browser panel is
-being built so the library can be browsed without the terminal.
+The local, read-only browser viewer is available through `video-library serve`.
+It provides server-rendered browsing, search, facet filters, timestamped detail
+pages, and the matching JSON read API without exposing a public network interface.
 
 Canonical product and technical scope live in [SPEC.md](SPEC.md).
 
@@ -47,6 +47,7 @@ export VIDEO_LIBRARY_DSN=postgresql:///video_library
 .venv/bin/video-library migrate
 .venv/bin/video-library source-add UC_channel_id_here --type channel
 .venv/bin/video-library source-list
+.venv/bin/video-library serve
 ```
 
 To run the tests, point them at a database they are allowed to wipe:

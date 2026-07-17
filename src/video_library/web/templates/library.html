@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Library · Video Library{% endblock %}
+
+{% block content %}
+<main class="page-shell">
+  <section class="hero" aria-labelledby="library-heading">
+    <div>
+      <p class="eyebrow">Personal knowledge index</p>
+      <h1 id="library-heading">Browse the library</h1>
+      <p class="lede">Search summaries, filter by the tags actually present, and open a video to read its structured notes.</p>
+    </div>
+    <dl class="stats" aria-label="Library statistics">
+      <div><dt>Videos</dt><dd>{{ stats.videos }}</dd></div>
+      <div><dt>Transcripts</dt><dd>{{ stats.transcripts }}</dd></div>
+      <div><dt>Summaries</dt><dd>{{ stats.summaries }}</dd></div>
+      <div><dt>Pending</dt><dd>{{ stats.pending_jobs }}</dd></div>
+    </dl>
+  </section>
+
+  {% include "_video_grid.html" %}
+</main>
+{% endblock %}

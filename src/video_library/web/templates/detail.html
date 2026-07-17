@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+
+{% block title %}{{ video.label }} · Video Library{% endblock %}
+
+{% block content %}
+<main class="page-shell detail-page">
+  <a class="back-link" href="/">← Back to library</a>
+
+  <header class="detail-header">
+    <p class="eyebrow">Video {{ video.video_id }}</p>
+    <h1>{{ video.label }}</h1>
+    <div class="detail-axes">
+      {% for topic in video.topics %}<span class="chip chip-active">{{ topic }}</span>{% endfor %}
+      {% if video.level %}<span class="chip">{{ video.level }}</span>{% endif %}
+      {% if video.content_type %}<span class="chip">{{ video.content_type | replace('_', ' ') }}</span>{% endif %}
+      {% for purpose in video.purpose %}<span class="chip">{{ purpose | replace('_', ' ') }}</span>{% endfor %}
+      {% if video.language %}<span class="chip">{{ video.language }}</span>{% endif %}
+    </div>
+  </header>
+
+  <div class="detail-layout">
+    <article class="detail-main">
+      <section class="reading-block">
+        <p class="eyebrow">In brief</p>
+        <p class="summary-short">{{ video.summary_short }}</p>
+      </section>
+      <section class="reading-block">
+        <h2>Detailed summary</h2>
+        <div class="prose">{{ video.summary_detailed }}</div>
+      </section>
+      <section class="reading-block">
+        <h2>Sections</h2>
+        {% if video.sections %}
+          <ol class="section-list">
+            {% for section in video.sections %}
+              <li>
+                <div class="timestamp-row">
+                  <span>{{ section.start_ms | timestamp }}–{{ section.end_ms | timestamp }}</span>
+                  <a href="https://www.youtube.com/watch?v={{ video.youtube_video_id | urlencode }}&amp;t={{ section.start_ms // 1000 }}s" rel="noreferrer" target="_blank">Open at timestamp ↗</a>
+                </div>
+                <p>{{ section.gist }}</p>
+                {% if section.topics %}<ul class="chip-list">{% for topic in section.topics %}<li>{{ topic }}</li>{% endfor %}</ul>{% endif %}
+              </li>
+            {% endfor %}
+          </ol>
+        {% else %}
+          <p class="muted">No substantive sections were extracted.</p>
+        {% endif %}
+      </section>
+    </article>
+
+    <aside class="detail-sidebar">
+      {% if video.keywords %}
+        <section><h2>Keywords</h2><ul class="plain-list">{% for keyword in video.keywords %}<li>{{ keyword }}</li>{% endfor %}</ul></section>
+      {% endif %}
+      {% if video.entities %}
+        <section><h2>Entities</h2><ul class="plain-list">{% for entity in video.entities %}<li><span>{{ entity.name }}</span>{% if entity.kind %}<small>{{ entity.kind }}</small>{% endif %}</li>{% endfor %}</ul></section>
+      {% endif %}
+      <section class="provenance">
+        <h2>Provenance</h2>
+        <dl>
+          <div><dt>Model</dt><dd>{{ video.provenance.model }}</dd></div>
+          <div><dt>Prompt</dt><dd>{{ video.provenance.prompt_version }}</dd></div>
+          <div><dt>Taxonomy</dt><dd>{{ video.provenance.taxonomy_version }}</dd></div>
+        </dl>
+      </section>
+    </aside>
+  </div>
+</main>
+{% endblock %}

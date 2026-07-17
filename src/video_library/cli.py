@@ -26,6 +26,14 @@ from video_library.storage import Storage
 from video_library.worker import run_enrichment_worker, run_transcript_worker
 
 
+def _localhost_host(value: str) -> str:
+    if value != "127.0.0.1":
+        raise argparse.ArgumentTypeError(
+            "the read-only viewer only accepts 127.0.0.1; public interfaces are forbidden"
+        )
+    return value
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="video-library", description=__doc__)
     parser.add_argument(
@@ -71,6 +79,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("status", help="show what is actually stored")
 
+    serve = sub.add_parser("serve", help="serve the local read-only library viewer")
+    serve.add_argument("--host", type=_localhost_host, default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+
     return parser
 
 
@@ -86,6 +98,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _run(args: argparse.Namespace) -> int:
     dsn = args.dsn or db.dsn_from_env()
+
+    if args.command == "serve":
+        import uvicorn
+
+        from video_library.web import create_app
+
+        uvicorn.run(create_app(dsn), host=args.host, port=args.port)
+        return 0
 
     with db.connect(dsn) as conn:
         if args.command == "migrate":

@@ -1,0 +1,72 @@
+<section id="results" class="library-panel" aria-live="polite">
+  <form class="search-form"
+        action="/"
+        method="get"
+        hx-get="/"
+        hx-target="#results"
+        hx-swap="outerHTML"
+        hx-push-url="true"
+        hx-trigger="submit, input changed delay:300ms from:#library-search">
+    <label for="library-search">Search summaries</label>
+    <div class="search-row">
+      <input id="library-search" name="q" value="{{ q }}" type="search" placeholder="Try a concept, tool, or phrase…" autocomplete="off">
+      {% if active_facet %}<input type="hidden" name="facet" value="{{ active_facet }}">{% endif %}
+      {% if active_value %}<input type="hidden" name="value" value="{{ active_value }}">{% endif %}
+      <button type="submit">Search</button>
+    </div>
+  </form>
+
+  <div class="facet-groups" aria-label="Filter videos">
+    {% if active_facet %}
+      <a class="chip chip-active" href="/?q={{ q | urlencode }}" hx-get="/?q={{ q | urlencode }}" hx-target="#results" hx-swap="outerHTML" hx-push-url="true">
+        {{ active_facet | replace('_', ' ') }}: {{ active_value }} <span aria-hidden="true">×</span>
+      </a>
+    {% endif %}
+    {% for facet_name in facet_names %}
+      {% if facets[facet_name] %}
+        <div class="facet-group">
+          <span>{{ facet_name | replace('_', ' ') }}</span>
+          {% for item in facets[facet_name] %}
+            <a class="chip{% if active_facet == facet_name and active_value == item.value %} chip-active{% endif %}"
+               href="/?q={{ q | urlencode }}&amp;facet={{ facet_name | urlencode }}&amp;value={{ item.value | urlencode }}"
+               hx-get="/?q={{ q | urlencode }}&amp;facet={{ facet_name | urlencode }}&amp;value={{ item.value | urlencode }}"
+               hx-target="#results"
+               hx-swap="outerHTML"
+               hx-push-url="true">{{ item.value }} <small>{{ item.count }}</small></a>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endfor %}
+  </div>
+
+  <div class="result-heading">
+    <h2>Summarized videos</h2>
+    <span>{{ videos | length }} shown</span>
+  </div>
+
+  {% if videos %}
+    <div class="card-grid">
+      {% for video in videos %}
+        <article class="video-card">
+          <div class="card-meta">
+            {% if video.language %}<span>{{ video.language }}</span>{% endif %}
+            <span>{{ video.state | replace('_', ' ') }}</span>
+          </div>
+          <h3><a href="/video/{{ video.video_id }}">{{ video.label }}</a></h3>
+          <p>{{ video.summary_short }}</p>
+          {% if video.topics %}
+            <ul class="chip-list" aria-label="Topics">
+              {% for topic in video.topics %}<li>{{ topic }}</li>{% endfor %}
+            </ul>
+          {% endif %}
+          <a class="card-link" href="/video/{{ video.video_id }}">Read details <span aria-hidden="true">→</span></a>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty-state">
+      <h2>No summarized videos found</h2>
+      <p>{% if q or active_facet %}Clear the search or filter and try again.{% else %}Summarized videos will appear here when they are available.{% endif %}</p>
+    </div>
+  {% endif %}
+</section>

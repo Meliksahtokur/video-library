@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>{% block title %}Video Library{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}">
+    <script src="{{ url_for('static', path='/htmx.min.js') }}" defer></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/" aria-label="Video Library home">
+        <span class="brand-mark" aria-hidden="true">VL</span>
+        <span>Video Library</span>
+      </a>
+      <span class="local-badge">Local · read-only</span>
+    </header>
+    {% block content %}{% endblock %}
+  </body>
+</html>

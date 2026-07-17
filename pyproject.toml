@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "A caption library engine: bulk transcript acquisition, LLM summaries, and a controlled taxonomy."
 requires-python = ">=3.12"
 dependencies = [
+    "fastapi>=0.116",
+    "jinja2>=3.1",
     "psycopg[binary]>=3.2",
+    "uvicorn>=0.35",
 ]
 
 [project.optional-dependencies]
@@ -13,6 +16,7 @@ providers = [
     "yt-dlp==2026.7.4",
 ]
 dev = [
+    "httpx>=0.28",
     "pytest>=9.0",
     "ruff>=0.14",
 ]
