@@ -552,6 +552,42 @@ def test_deferring_a_blocked_job_does_not_spend_its_retry_budget(storage: Storag
     assert reclaimed.attempt == 1
 
 
+def test_the_circuit_closes_over_jobs_an_earlier_block_already_deferred(storage: Storage) -> None:
+    """A second block must push back the jobs the first block left behind.
+
+    `claim` treats a due `deferred` job exactly like a `pending` one, so a queue
+    that is already deferred with an expired `retry_at` is fully claimable. If the
+    breaker only pushes back `pending` jobs, every cron tick claims one, walks into
+    the same wall, and defers one job — forever.
+    """
+    from datetime import timedelta
+
+    due = timedelta(seconds=0)
+    for ref in ("vid_block_1", "vid_block_2", "vid_block_3"):
+        video_id, _ = storage.upsert_video(_video(ref))
+        storage.enqueue(job_type=FETCH_TRANSCRIPT, subject_type=SUBJECT_VIDEO, subject_id=video_id)
+
+    # A first block leaves the whole queue deferred, and its cooldown then expires.
+    first = storage.claim(job_type=FETCH_TRANSCRIPT, owner="worker-1")
+    assert first is not None
+    storage.defer(first.id, retry_in=due, error_class=ErrorClass.BLOCKED)
+    storage.defer_queue(job_type=FETCH_TRANSCRIPT, retry_in=due, error_class=ErrorClass.BLOCKED)
+
+    # A later run hits the block again. This time nothing is `pending`.
+    second = storage.claim(job_type=FETCH_TRANSCRIPT, owner="worker-1")
+    assert second is not None
+    storage.defer(second.id, retry_in=timedelta(hours=6), error_class=ErrorClass.BLOCKED)
+    moved = storage.defer_queue(
+        job_type=FETCH_TRANSCRIPT,
+        retry_in=timedelta(hours=6),
+        error_class=ErrorClass.BLOCKED,
+        exclude_job_id=second.id,
+    )
+
+    assert moved == 2, "the breaker ignored the jobs the earlier block had deferred"
+    assert storage.claim(job_type=FETCH_TRANSCRIPT, owner="worker-2") is None
+
+
 def test_a_job_that_is_not_due_yet_is_not_claimed(storage: Storage, conn: psycopg.Connection) -> None:
     video_id, _ = storage.upsert_video(_video())
     job_id = storage.enqueue(

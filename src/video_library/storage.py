@@ -658,14 +658,29 @@ class Storage:
             )
 
     def defer_queue(
-        self, *, job_type: str, retry_in: timedelta, error_class: ErrorClass
+        self,
+        *,
+        job_type: str,
+        retry_in: timedelta,
+        error_class: ErrorClass,
+        exclude_job_id: int | None = None,
     ) -> int:
-        """Push back every claimable job of this type. Returns how many moved.
+        """Push back every other claimable job of this type. Returns how many moved.
 
         When a provider blocks, the block is not specific to the job that found
         it. Deferring only that one job leaves the rest claimable, so the next
         caller — a cron tick minutes later — walks straight back into the wall
         and deepens the block. The circuit has to close over the whole queue.
+
+        "Claimable" must mean exactly what `claim` means by it, which includes a
+        `deferred` job whose `retry_at` has come due. Matching only `pending`
+        misses the jobs an earlier block already deferred — the whole queue, in
+        the case that matters most — so the breaker would reopen one job per
+        tick forever. `GREATEST` keeps this from ever pulling a job forward.
+
+        `exclude_job_id` leaves out the job the caller has already deferred, so
+        the two counts sum to the number of jobs actually parked rather than
+        reporting that one of them twice.
         """
         with self._conn.cursor() as cur:
             cur.execute(
@@ -676,9 +691,10 @@ class Storage:
                        error_class = %s,
                        updated_at = now()
                  WHERE job_type = %s
-                   AND state = 'pending'
+                   AND state IN ('pending', 'deferred')
+                   AND (%s::bigint IS NULL OR id <> %s)
                 """,
-                (retry_in, error_class.value, job_type),
+                (retry_in, error_class.value, job_type, exclude_job_id, exclude_job_id),
             )
             return cur.rowcount
 

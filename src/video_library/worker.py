@@ -142,7 +142,10 @@ def process_transcript_job(
         # to this job, so every other claimable job has to move too — otherwise the
         # next caller (a cron tick minutes from now) walks right back into it.
         also_deferred = storage.defer_queue(
-            job_type=job.job_type, retry_in=BLOCK_COOLDOWN, error_class=result.error_class
+            job_type=job.job_type,
+            retry_in=BLOCK_COOLDOWN,
+            error_class=result.error_class,
+            exclude_job_id=job.id,
         )
         report.deferred += 1 + also_deferred
         report.circuit_opened_on = result.error_class
