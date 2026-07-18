@@ -37,6 +37,7 @@ from video_library.storage import Storage
 from video_library.worker_service import (
     WorkerServiceError,
     control_worker_service,
+    worker_service_invocation_id,
     worker_service_status,
 )
 
@@ -149,9 +150,15 @@ async def stream_worker_logs():
     journalctl = shutil.which("journalctl")
     if journalctl:
         yielded = False
-        async for line in _stream_process(
-            [journalctl, "--user", "-u", "video-library-worker", "-f", "-n", "50", "-o", "cat"]
-        ):
+        invocation_id = worker_service_invocation_id()
+        history_lines = "50" if invocation_id else "0"
+        command = [journalctl, "--user", "-f", "-n", history_lines, "-o", "cat"]
+        if invocation_id:
+            command.append(f"_SYSTEMD_INVOCATION_ID={invocation_id}")
+            yield "event: notice\ndata: showing the current worker run only\n\n"
+        else:
+            yield "event: notice\ndata: showing new worker log entries only\n\n"
+        async for line in _stream_process(command):
             yielded = True
             yield f"data: {line}\n\n"
         if yielded:

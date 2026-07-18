@@ -71,6 +71,7 @@ def queue_status(conn: psycopg.Connection[Any]) -> dict[str, Any]:
     }
     soonest_retry: dict[str, Any] = {queue: None for queue in QUEUE_ORDER}
     blocked: dict[str, bool] = {queue: False for queue in QUEUE_ORDER}
+    block_reason: dict[str, str | None] = {queue: None for queue in QUEUE_ORDER}
 
     with conn.cursor() as cur:
         cur.execute(
@@ -80,6 +81,10 @@ def queue_status(conn: psycopg.Connection[Any]) -> dict[str, Any]:
                    bool_or(
                        state IN ('deferred', 'failed')
                        AND error_class IN ('blocked', 'rate_limited')
+                   ),
+                   bool_or(
+                       state IN ('deferred', 'failed')
+                       AND error_class = 'rate_limited'
                    )
               FROM jobs
              WHERE job_type = ANY(%s)
@@ -87,12 +92,16 @@ def queue_status(conn: psycopg.Connection[Any]) -> dict[str, Any]:
             """,
             (list(ADMIN_JOB_TYPES),),
         )
-        for job_type, state, count, retry_at, is_blocked in cur.fetchall():
+        for job_type, state, count, retry_at, is_blocked, is_rate_limited in cur.fetchall():
             counts[job_type][state] = count
             if retry_at is not None:
                 current = soonest_retry[job_type]
                 soonest_retry[job_type] = retry_at if current is None else min(current, retry_at)
             blocked[job_type] = blocked[job_type] or bool(is_blocked)
+            if is_rate_limited:
+                block_reason[job_type] = "rate_limited"
+            elif is_blocked and block_reason[job_type] is None:
+                block_reason[job_type] = "blocked"
 
     jobs_by_queue: dict[str, list[dict[str, Any]]] = {queue: [] for queue in QUEUE_ORDER}
     with conn.cursor(row_factory=dict_row) as cur:
@@ -144,6 +153,7 @@ def queue_status(conn: psycopg.Connection[Any]) -> dict[str, Any]:
                 "counts": queue_counts,
                 "soonest_retry_at": soonest_retry[queue],
                 "blocked": blocked[queue],
+                "block_reason": block_reason[queue],
                 "total": total,
                 "finished": finished,
                 "jobs": jobs_by_queue[queue],

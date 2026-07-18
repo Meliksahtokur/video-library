@@ -75,6 +75,18 @@ def worker_service_status() -> dict[str, Any]:
     }
 
 
+def worker_service_invocation_id() -> str | None:
+    """Return the current service run id used to isolate its journal entries."""
+    try:
+        result = _run_systemctl(
+            "show", UNIT_NAME, "--no-pager", "--property=InvocationID", "--value"
+        )
+    except WorkerServiceError:
+        return None
+    invocation_id = result.stdout.strip()
+    return invocation_id or None
+
+
 def _quoted(value: str) -> str:
     if "\n" in value or "\r" in value:
         raise WorkerServiceError("service values cannot contain newlines")

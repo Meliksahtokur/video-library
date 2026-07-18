@@ -715,7 +715,14 @@ class Storage:
             assert row is not None
             return JobState(row[0])
 
-    def defer(self, job_id: int, *, retry_in: timedelta, error_class: ErrorClass) -> None:
+    def defer(
+        self,
+        job_id: int,
+        *,
+        retry_in: timedelta,
+        error_class: ErrorClass,
+        error_summary: str | None = None,
+    ) -> None:
         """Park a job without spending an attempt.
 
         A provider-wide block is not this job's fault. Charging it an attempt would
@@ -731,10 +738,11 @@ class Storage:
                        lease_owner = NULL,
                        lease_expires_at = NULL,
                        error_class = %s,
+                       error_summary = %s,
                        updated_at = now()
                  WHERE id = %s
                 """,
-                (retry_in, error_class.value, job_id),
+                (retry_in, error_class.value, error_summary, job_id),
             )
 
     def defer_queue(

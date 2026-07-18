@@ -37,6 +37,16 @@ NRestarts=3
     }
 
 
+def test_worker_service_invocation_id_is_read_from_systemd(monkeypatch) -> None:
+    monkeypatch.setattr(
+        worker_service,
+        "_run_systemctl",
+        lambda *arguments: subprocess.CompletedProcess(arguments, 0, "abc123\n", ""),
+    )
+
+    assert worker_service.worker_service_invocation_id() == "abc123"
+
+
 def test_install_worker_service_is_private_stable_and_auto_restarting(
     tmp_path: Path, monkeypatch
 ) -> None:

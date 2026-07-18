@@ -141,7 +141,12 @@ def process_transcript_job(
         # Not this job's fault, so it does not pay for it: defer without spending
         # an attempt, and stop the run rather than marching the rest of the batch
         # into the same wall.
-        storage.defer(job.id, retry_in=BLOCK_COOLDOWN, error_class=result.error_class)
+        storage.defer(
+            job.id,
+            retry_in=BLOCK_COOLDOWN,
+            error_class=result.error_class,
+            error_summary=f"{result.provider}: {result.error_summary or result.error_class.value}",
+        )
         # Stopping this run is not enough. The block belongs to the provider, not
         # to this job, so every other claimable job has to move too — otherwise the
         # next caller (a cron tick minutes from now) walks right back into it.
@@ -377,7 +382,12 @@ def process_metadata_job(
     result = provider.fetch(youtube_id)
 
     if result.error_class in BLOCKING_ERRORS:
-        storage.defer(job.id, retry_in=BLOCK_COOLDOWN, error_class=result.error_class)
+        storage.defer(
+            job.id,
+            retry_in=BLOCK_COOLDOWN,
+            error_class=result.error_class,
+            error_summary=f"{result.provider}: {result.error_summary or result.error_class.value}",
+        )
         also_deferred = storage.defer_queue(
             job_type=job.job_type,
             retry_in=BLOCK_COOLDOWN,

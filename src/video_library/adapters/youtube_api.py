@@ -8,6 +8,7 @@ more requests for captions.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -20,6 +21,14 @@ from video_library.models import (
 )
 
 PROVIDER = "youtube_transcript_api"
+_HTTP_STATUS = re.compile(r"(?<!\d)([45]\d\d)(?!\d)")
+
+
+def request_diagnostic(error: Exception) -> str:
+    """Keep the exception type and HTTP status without persisting upstream noise."""
+    status = _HTTP_STATUS.search(str(error))
+    suffix = f":http_{status.group(1)}" if status else ""
+    return f"{type(error).__name__}{suffix}"
 
 
 def build_api() -> Any:
@@ -88,7 +97,7 @@ class YouTubeTranscriptApiProvider:
             )
         except errors.YouTubeRequestFailed as exc:
             return self._error(
-                TranscriptStatus.RETRYABLE_ERROR, classify(str(exc)), type(exc).__name__
+                TranscriptStatus.RETRYABLE_ERROR, classify(str(exc)), request_diagnostic(exc)
             )
         except errors.YouTubeTranscriptApiException as exc:
             return self._error(

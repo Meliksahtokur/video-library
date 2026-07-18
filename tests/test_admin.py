@@ -225,6 +225,7 @@ def test_queue_status_reports_open_circuit_and_stale_worker(
         queue for queue in status["queues"] if queue["job_type"] == "fetch_transcript"
     )
     assert transcript_queue["blocked"] is True
+    assert transcript_queue["block_reason"] == "blocked"
     assert transcript_queue["counts"]["deferred"] == 1
 
 

@@ -12,7 +12,7 @@
         Service {{ service.state }}
       </span>
       <span class="status-badge {% if status.circuit_open %}status-blocked{% else %}status-clear{% endif %}">
-        Circuit {% if status.circuit_open %}open{% else %}clear{% endif %}
+        Circuit {% if status.circuit_open %}cooldown{% else %}clear{% endif %}
       </span>
     </div>
   </div>
@@ -78,7 +78,7 @@
           <h3>{{ queue.job_type | replace('_', ' ') | title }}</h3>
         </div>
         <span class="status-badge {% if queue.blocked %}status-blocked{% else %}status-clear{% endif %}">
-          {% if queue.blocked %}blocked{% else %}clear{% endif %}
+          {% if queue.block_reason == "rate_limited" %}rate limited{% elif queue.blocked %}blocked{% else %}clear{% endif %}
         </span>
       </header>
       <dl class="queue-counts">

@@ -174,7 +174,10 @@ def test_a_block_defers_the_job_and_stops_the_run(storage: Storage) -> None:
 
     provider = FakeTranscriptProvider()
     provider.set_error(
-        "vid_a", status=TranscriptStatus.RETRYABLE_ERROR, error_class=ErrorClass.BLOCKED
+        "vid_a",
+        status=TranscriptStatus.RETRYABLE_ERROR,
+        error_class=ErrorClass.BLOCKED,
+        summary="RequestBlocked",
     )
     provider.set_found("vid_b", segments("never reached"))
     recorder = _Recorder()
@@ -206,14 +209,15 @@ def test_a_block_defers_the_job_and_stops_the_run(storage: Storage) -> None:
 
     with storage._conn.cursor() as cur:  # noqa: SLF001
         cur.execute(
-            "SELECT state, attempt FROM jobs "
+            "SELECT state, attempt, error_summary FROM jobs "
             "WHERE subject_id = %s AND job_type = 'fetch_transcript'",
             (blocked_video,),
         )
-        state, attempt = cur.fetchone()  # type: ignore[misc]
+        state, attempt, error_summary = cur.fetchone()  # type: ignore[misc]
 
     assert state == "deferred"
     assert attempt == 0, "a block must not spend the job's retry budget"
+    assert error_summary == "fake_transcript: RequestBlocked"
 
 
 def test_not_found_marks_the_video_for_recovery(storage: Storage) -> None:
