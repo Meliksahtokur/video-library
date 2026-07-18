@@ -85,25 +85,141 @@
     });
   }
 
-  function preserveOpenJobDetails() {
-    let openQueues = [];
+  function setupExpandableSurfaces() {
+    let returnFocus = null;
+
+    const setExpanded = (surface, expanded, trigger = null) => {
+      if (!surface) return;
+      if (expanded) {
+        document.querySelectorAll("[data-expandable].is-expanded").forEach((other) => {
+          if (other !== surface) setExpanded(other, false);
+        });
+        returnFocus = trigger || surface.querySelector("[data-expand-toggle]");
+      }
+      surface.classList.toggle("is-expanded", expanded);
+      const label = surface.dataset.expandLabel || "surface";
+      const button = surface.querySelector("[data-expand-toggle]");
+      if (button) {
+        button.textContent = expanded ? "Restore" : "Expand";
+        button.setAttribute("aria-label", `${expanded ? "Restore" : "Expand"} ${label}`);
+        button.setAttribute("aria-pressed", String(expanded));
+      }
+      document.body.classList.toggle(
+        "has-expanded-surface",
+        Boolean(document.querySelector("[data-expandable].is-expanded")),
+      );
+      window.setTimeout(() => window.dispatchEvent(new Event("resize")), 0);
+      if (!expanded && returnFocus?.isConnected) returnFocus.focus();
+    };
+
+    document.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-expand-toggle]");
+      if (!button) return;
+      const surface = button.closest("[data-expandable]");
+      setExpanded(surface, !surface.classList.contains("is-expanded"), button);
+    });
+    document.addEventListener("dblclick", (event) => {
+      if (event.target.closest("button, a, input, textarea, select, summary, form")) return;
+      const surface = event.target.closest("[data-expandable]");
+      if (surface) setExpanded(surface, !surface.classList.contains("is-expanded"));
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      const surface = document.querySelector("[data-expandable].is-expanded");
+      if (surface) setExpanded(surface, false);
+    });
+  }
+
+  function setupQueueInspection() {
+    let inspectionState = new Map();
+
+    const queuePanel = () => document.getElementById("queue-panel");
+    const isInspecting = () => Boolean(document.querySelector("[data-job-details][open]"));
+    const updatePausedIndicator = () => {
+      const indicator = document.querySelector("[data-refresh-paused]");
+      if (indicator) indicator.hidden = !isInspecting();
+    };
+    const rememberInspection = () => {
+      inspectionState = new Map(Array.from(document.querySelectorAll("[data-job-details]")).map(
+        (details) => {
+          const table = details.querySelector(".job-table-wrap");
+          return [details.dataset.jobDetails, {
+            open: details.open,
+            expanded: details.classList.contains("is-expanded"),
+            scrollLeft: table?.scrollLeft || 0,
+            scrollTop: table?.scrollTop || 0,
+          }];
+        },
+      ));
+    };
+    const restoreInspection = () => {
+      document.querySelectorAll("[data-job-details]").forEach((details) => {
+        const state = inspectionState.get(details.dataset.jobDetails);
+        if (!state) return;
+        details.open = state.open;
+        details.classList.toggle("is-expanded", state.expanded);
+        const label = details.dataset.expandLabel || "surface";
+        const button = details.querySelector("[data-expand-toggle]");
+        if (button) {
+          button.textContent = state.expanded ? "Restore" : "Expand";
+          button.setAttribute(
+            "aria-label",
+            `${state.expanded ? "Restore" : "Expand"} ${label}`,
+          );
+          button.setAttribute("aria-pressed", String(state.expanded));
+        }
+        const table = details.querySelector(".job-table-wrap");
+        if (table) {
+          table.scrollLeft = state.scrollLeft;
+          table.scrollTop = state.scrollTop;
+        }
+      });
+      document.body.classList.toggle(
+        "has-expanded-surface",
+        Boolean(document.querySelector("[data-expandable].is-expanded")),
+      );
+      updatePausedIndicator();
+    };
+
+    document.addEventListener("htmx:beforeRequest", (event) => {
+      const panel = queuePanel();
+      if (event.detail.elt !== panel || !isInspecting()) return;
+      if (panel.dataset.allowInspectionRefresh === "true") {
+        delete panel.dataset.allowInspectionRefresh;
+        return;
+      }
+      event.preventDefault();
+      updatePausedIndicator();
+    });
     document.addEventListener("htmx:beforeSwap", (event) => {
       if (event.detail.target?.id !== "queue-panel") return;
-      openQueues = Array.from(document.querySelectorAll("[data-job-details][open]"))
-        .map((details) => details.dataset.jobDetails);
+      rememberInspection();
     });
     document.addEventListener("htmx:afterSwap", (event) => {
       if (event.detail.target?.id !== "queue-panel") return;
-      document.querySelectorAll("[data-job-details]").forEach((details) => {
-        details.open = openQueues.includes(details.dataset.jobDetails);
-      });
+      restoreInspection();
     });
+    document.addEventListener("toggle", (event) => {
+      if (!event.target.matches?.("[data-job-details]")) return;
+      updatePausedIndicator();
+      if (!isInspecting()) window.htmx?.trigger(queuePanel(), "queueRefresh");
+    }, true);
+    document.addEventListener("click", (event) => {
+      if (!event.target.closest("[data-refresh-queue]")) return;
+      const panel = queuePanel();
+      if (!panel) return;
+      panel.dataset.allowInspectionRefresh = "true";
+      rememberInspection();
+      window.htmx?.trigger(panel, "queueRefresh");
+    });
+    updatePausedIndicator();
   }
 
   window.addEventListener("DOMContentLoaded", () => {
     refreshMetrics();
     setupLogs();
-    preserveOpenJobDetails();
+    setupExpandableSurfaces();
+    setupQueueInspection();
   });
   window.addEventListener("resize", refreshMetrics);
   window.setInterval(refreshMetrics, 15000);

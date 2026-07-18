@@ -276,13 +276,15 @@ def test_admin_dashboard_is_separate_and_uses_only_local_assets(
 ) -> None:
     dashboard = admin_client.get("/admin")
     assert dashboard.status_code == 200
-    assert 'hx-trigger="every 3s"' in dashboard.text
+    assert 'hx-trigger="every 3s, queueRefresh"' in dashboard.text
     assert "hx-confirm=" in dashboard.text
     assert "/static/admin/chart.min.js" in dashboard.text
     assert "/static/admin/admin.js" in dashboard.text
     assert 'hx-post="/admin/worker/' in dashboard.text
     assert "data-open-worker-logs" in dashboard.text
     assert 'data-job-details="fetch_transcript"' in dashboard.text
+    assert 'data-expandable="fetch_transcript-jobs"' in dashboard.text
+    assert 'data-expandable="throughput-chart"' in dashboard.text
     assert "cdn" not in dashboard.text.lower()
 
     public = admin_client.get("/")

@@ -1,6 +1,10 @@
 <section id="queue-panel" class="queue-section" aria-labelledby="queue-heading"
-         hx-get="/admin/queue" hx-trigger="every 3s" hx-swap="outerHTML">
+         hx-get="/admin/queue" hx-trigger="every 3s, queueRefresh" hx-swap="outerHTML">
   {% if message %}<p class="action-message" role="status">{{ message }}</p>{% endif %}
+  <div class="refresh-paused" data-refresh-paused hidden role="status">
+    <span>Live refresh paused while inspecting</span>
+    <button type="button" class="text-button" data-refresh-queue>Refresh now</button>
+  </div>
   <div class="section-heading">
     <div>
       <p class="panel-kicker">Live database state</p>
@@ -93,9 +97,17 @@
         <button type="submit" class="secondary-button">Reset queue to due</button>
       </form>
 
-      <details class="job-details" data-job-details="{{ queue.job_type }}">
+      {% set queue_label = queue.job_type | replace('_', ' ') | title %}
+      <details class="job-details" data-job-details="{{ queue.job_type }}"
+               data-expandable="{{ queue.job_type }}-jobs"
+               data-expand-label="{{ queue_label }} jobs">
         <summary>Inspect jobs ({{ queue.total }})</summary>
         {% if queue.jobs %}
+        <div class="surface-toolbar">
+          <span class="muted">Double-click the table for a large reading view.</span>
+          <button type="button" class="secondary-button expand-button" data-expand-toggle
+                  aria-label="Expand {{ queue_label }} jobs">Expand</button>
+        </div>
         <div class="job-table-wrap">
           <table class="job-table">
             <thead><tr><th>Subject</th><th>State</th><th>Attempt</th><th>Retry / elapsed</th><th>Error</th><th>Action</th></tr></thead>

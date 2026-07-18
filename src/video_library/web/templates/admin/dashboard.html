@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Control Panel · Video Library{% endblock %}
 {% block head %}
-  <link rel="stylesheet" href="{{ url_for('static', path='/admin/admin.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/admin/admin.css') }}?v=4">
   <script src="{{ url_for('static', path='/admin/chart.min.js') }}" defer></script>
-  <script src="{{ url_for('static', path='/admin/admin.js') }}" defer></script>
+  <script src="{{ url_for('static', path='/admin/admin.js') }}?v=4" defer></script>
 {% endblock %}
 {% block header_actions %}{% endblock %}
 {% block local_badge %}<span class="local-badge admin-local-badge">Local · control panel</span>{% endblock %}
@@ -50,20 +50,37 @@
       <span id="metrics-status" class="muted" role="status">Loading metrics…</span>
     </div>
     <div class="chart-grid">
-      <article class="panel chart-card"><h3>Throughput</h3><canvas id="throughput-chart"></canvas></article>
-      <article class="panel chart-card"><h3>Current queue depth</h3><canvas id="depth-chart"></canvas></article>
-      <article class="panel chart-card"><h3>Success / fail</h3><canvas id="outcome-chart"></canvas></article>
-      <article class="panel chart-card"><h3>Output tokens</h3><canvas id="tokens-chart"></canvas></article>
+      {% for surface_id, title, canvas_id in [
+        ("throughput-chart", "Throughput", "throughput-chart"),
+        ("depth-chart", "Current queue depth", "depth-chart"),
+        ("outcome-chart", "Success / fail", "outcome-chart"),
+        ("tokens-chart", "Output tokens", "tokens-chart")
+      ] %}
+      <article class="panel chart-card" data-expandable="{{ surface_id }}"
+               data-expand-label="{{ title }} chart">
+        <header class="surface-heading">
+          <h3>{{ title }}</h3>
+          <button type="button" class="secondary-button expand-button" data-expand-toggle
+                  aria-label="Expand {{ title }} chart">Expand</button>
+        </header>
+        <canvas id="{{ canvas_id }}"></canvas>
+      </article>
+      {% endfor %}
     </div>
   </section>
 
-  <section class="panel logs-panel" aria-labelledby="logs-heading">
+  <section class="panel logs-panel" aria-labelledby="logs-heading"
+           data-expandable="worker-logs" data-expand-label="Worker logs">
     <div class="section-heading">
       <div>
         <p class="panel-kicker">Daemon</p>
         <h2 id="logs-heading">Live logs</h2>
       </div>
-      <button id="toggle-logs" type="button" class="secondary-button">Open log stream</button>
+      <div class="surface-actions">
+        <button id="toggle-logs" type="button" class="secondary-button">Open log stream</button>
+        <button type="button" class="secondary-button expand-button" data-expand-toggle
+                aria-label="Expand Worker logs">Expand</button>
+      </div>
     </div>
     <pre id="log-output" class="log-output" hidden aria-live="polite"></pre>
   </section>

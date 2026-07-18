@@ -16,6 +16,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "httpx>=0.28",
+    "pytest-playwright>=0.7",
     "pytest>=9.0",
     "ruff>=0.14",
 ]
@@ -31,8 +32,10 @@ build-backend = "hatchling.build"
 packages = ["src/video_library"]
 
 [tool.pytest.ini_options]
+addopts = "-m 'not e2e'"
 testpaths = ["tests"]
 markers = [
+    "e2e: runs a real headless browser against an isolated test server",
     "postgres: needs a live PostgreSQL (set VIDEO_LIBRARY_TEST_DSN)",
 ]
 

@@ -61,6 +61,16 @@ VIDEO_LIBRARY_TEST_DSN=postgresql:///video_library_test .venv/bin/python -m pyte
 ```
 
 The Postgres-backed tests skip cleanly when `VIDEO_LIBRARY_TEST_DSN` is unset.
+The default suite stays fast and excludes real-browser tests. Run the complete
+suite, including headless Chromium interaction checks, with:
+
+```bash
+VIDEO_LIBRARY_TEST_DSN=postgresql:///video_library_test scripts/test-all.sh
+```
+
+`scripts/test-ui.sh` runs only the headless browser suite. It installs the
+matching Chromium headless shell if needed and keeps failure screenshots and
+Playwright traces under `test-results/`.
 
 ## Core decisions
 

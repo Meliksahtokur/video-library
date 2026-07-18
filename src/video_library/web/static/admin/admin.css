@@ -13,6 +13,8 @@
 .ingest-panel textarea { width: 100%; resize: vertical; border: 1px solid var(--line); border-radius: .8rem; padding: .8rem; color: var(--ink); background: var(--paper); font: .86rem/1.5 ui-monospace, monospace; }
 .ingest-panel button, .actions-panel button { align-self: flex-start; min-height: 2.8rem; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.refresh-paused { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0 0 1rem; border-left: 3px solid #d8b66f; border-radius: .2rem .6rem .6rem .2rem; padding: .65rem .85rem; color: #8a5500; background: #fff2ce; font-size: .78rem; font-weight: 750; }
+.refresh-paused[hidden] { display: none; }
 .status-badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
 .status-badge { display: inline-flex; border: 1px solid var(--line); border-radius: 99px; padding: .34rem .65rem; font-size: .7rem; font-weight: 850; text-transform: uppercase; letter-spacing: .05em; }
 .status-up, .status-clear { color: #176b4a; border-color: #9dc5ae; background: #dcece2; }
@@ -37,6 +39,13 @@
 .secondary-button { min-height: 2.4rem; border: 1px solid var(--line); color: var(--accent); background: var(--surface); font-size: .76rem; }
 .job-details { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .8rem; }
 .job-details summary { cursor: pointer; color: var(--accent); font-size: .76rem; font-weight: 800; }
+.surface-toolbar, .surface-heading, .surface-actions { display: flex; align-items: center; justify-content: space-between; gap: .7rem; }
+.surface-toolbar { margin-top: .7rem; }
+.surface-toolbar .muted { font-size: .68rem; }
+.surface-heading { margin-bottom: .8rem; }
+.surface-heading h3, .chart-card .surface-heading h3 { margin: 0; }
+.surface-actions { flex-wrap: wrap; }
+.expand-button { min-height: 2.4rem; flex: none; }
 .job-table-wrap { overflow-x: auto; margin-top: .8rem; }
 .job-table { width: 100%; min-width: 46rem; border-collapse: collapse; font-size: .68rem; }
 .job-table th, .job-table td { padding: .55rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
@@ -45,10 +54,20 @@
 .action-message { margin: 0 0 1rem; border-left: 3px solid var(--accent); border-radius: .2rem .6rem .6rem .2rem; padding: .75rem 1rem; background: var(--accent-soft); }
 .metrics-section { min-width: 0; }
 .chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-.chart-card h3 { margin-bottom: .8rem; }
 .chart-card canvas { display: block; width: 100%; height: 14rem; }
 .logs-panel { min-width: 0; }
 .log-output { max-height: 32rem; overflow: auto; margin: 0; border-radius: .7rem; padding: 1rem; color: #d8f5e5; background: #101713; font: .74rem/1.55 ui-monospace, monospace; white-space: pre-wrap; }
+
+body.has-expanded-surface { overflow: hidden; }
+body.has-expanded-surface::before { content: ""; position: fixed; inset: 0; z-index: 999; background: rgb(8 14 10 / 72%); backdrop-filter: blur(3px); }
+[data-expandable].is-expanded { position: fixed; inset: .5rem; z-index: 1000; display: flex; flex-direction: column; width: auto; max-width: none; height: auto; max-height: none; margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: .9rem; padding: 1rem; background: var(--surface); box-shadow: 0 24px 80px rgb(0 0 0 / 35%); }
+.job-details.is-expanded > summary { flex: none; font-size: 1rem; }
+.job-details.is-expanded .surface-toolbar { flex: none; }
+.job-details.is-expanded .job-table-wrap { flex: 1; min-height: 0; overflow: auto; }
+.job-details.is-expanded .job-table { min-width: 64rem; font-size: .82rem; }
+.job-details.is-expanded .job-table thead { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.chart-card.is-expanded canvas { flex: 1; min-height: 0; height: auto; }
+.logs-panel.is-expanded .log-output { flex: 1; min-height: 0; max-height: none; }
 
 @media (max-width: 1000px) {
   .queue-grid { grid-template-columns: 1fr; }
@@ -60,10 +79,12 @@
   .worker-control { align-items: flex-start; flex-direction: column; }
   .worker-buttons { justify-content: flex-start; }
   .status-badges { justify-content: flex-start; }
+  .refresh-paused { align-items: flex-start; flex-direction: column; }
 }
 
 @media (prefers-color-scheme: dark) {
   .status-up, .status-clear { color: #a9e6c5; border-color: #397457; background: #183827; }
   .status-stale { color: #ffd98c; border-color: #7b6332; background: #403516; }
   .status-down, .status-blocked { color: #ffc1ba; border-color: #844c46; background: #41211e; }
+  .refresh-paused { color: #ffd98c; border-color: #7b6332; background: #403516; }
 }
