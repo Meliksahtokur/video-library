@@ -20,6 +20,7 @@ from video_library.protocols import DiscoveryProvider
 from video_library.storage import Storage
 
 FETCH_TRANSCRIPT = "fetch_transcript"
+FETCH_METADATA = "fetch_metadata"
 ENRICH_VIDEO = "enrich_video"
 SUBJECT_VIDEO = "video"
 
@@ -73,6 +74,14 @@ def ingest_video(storage: Storage, video: DiscoveredVideo, *, playlist_id: int) 
         # being cheap. enqueue() is idempotent anyway, so a race cannot double it.
         storage.enqueue(
             job_type=FETCH_TRANSCRIPT,
+            subject_type=SUBJECT_VIDEO,
+            subject_id=video_id,
+        )
+        # The publisher layer is fetched in parallel with the transcript: it is a
+        # different, lighter endpoint (no captions), so it neither waits on nor
+        # blocks transcript acquisition.
+        storage.enqueue(
+            job_type=FETCH_METADATA,
             subject_type=SUBJECT_VIDEO,
             subject_id=video_id,
         )

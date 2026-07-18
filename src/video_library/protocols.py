@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable
 
-from video_library.models import DiscoveryPage, TranscriptResult
+from video_library.models import DiscoveryPage, MetadataResult, TranscriptResult
 
 
 @runtime_checkable
@@ -40,6 +40,19 @@ class TranscriptProvider(Protocol):
     name: str
 
     def fetch(self, video_id: str, preferred_languages: list[str]) -> TranscriptResult: ...
+
+
+@runtime_checkable
+class MetadataProvider(Protocol):
+    """Fetches a video's title and publisher — the deterministic layer, no LLM.
+
+    Like TranscriptProvider, it never raises for an expected outcome: a private
+    video and a rate limit are *results* carrying a classified error.
+    """
+
+    name: str
+
+    def fetch(self, youtube_id: str) -> MetadataResult: ...
 
 
 @runtime_checkable

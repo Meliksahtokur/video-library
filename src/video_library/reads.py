@@ -12,7 +12,11 @@ from typing import Any
 
 import psycopg
 
-FACETS = ("topic", "level", "purpose", "content_type", "language")
+# Content facets live in the LLM artifact; publisher is the deterministic layer on
+# the videos row (taxonomy.md §0). Both are filterable, so both are FACETS, but they
+# read from different places.
+CONTENT_FACETS = ("topic", "level", "purpose", "content_type", "language")
+FACETS = (*CONTENT_FACETS, "publisher")
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 
@@ -110,8 +114,11 @@ def list_videos(
             "ELSE summary.output->>'purpose' = %s END)"
         )
         params.extend((value, value))
+    elif facet == "publisher":
+        conditions.append("v.channel_title = %s")
+        params.append(value)
     elif facet is not None:
-        # The name is interpolated only after validation against FACETS above.
+        # The name is interpolated only after validation against CONTENT_FACETS.
         conditions.append(f"summary.output->>'{facet}' = %s")
         params.append(value)
 
@@ -135,7 +142,8 @@ def list_videos(
                    COALESCE(summary.output->>'summary_short', '') AS summary_short,
                    summary.output->'topics' AS topics,
                    summary.output->>'language' AS language,
-                   v.state::text
+                   v.state::text,
+                   NULLIF(btrim(v.channel_title), '') AS publisher
               FROM latest_summaries summary
               JOIN videos v ON v.id = summary.video_id
               {where}
@@ -154,6 +162,7 @@ def list_videos(
             "topics": _string_list(row[3]),
             "language": row[4],
             "state": row[5],
+            "publisher": row[6],
         }
         for row in rows
     ]
@@ -170,7 +179,8 @@ def get_video_detail(
             SELECT v.id, v.youtube_video_id, v.title, v.state::text,
                    summary.output, summary.model, summary.provider,
                    summary.model_options, summary.prompt_version,
-                   summary.schema_version, summary.taxonomy_version
+                   summary.schema_version, summary.taxonomy_version,
+                   NULLIF(btrim(v.channel_title), '') AS publisher, v.channel_id
               FROM latest_summaries summary
               JOIN videos v ON v.id = summary.video_id
              WHERE v.id = %s
@@ -189,6 +199,8 @@ def get_video_detail(
         "youtube_video_id": row[1],
         "label": _string(row[2]).strip() or title or summary_short or "Untitled video",
         "state": row[3],
+        "publisher": row[11],
+        "channel_id": row[12],
         "summary_short": summary_short,
         "learning_document": _string(output.get("learning_document")),
         "summary_detailed": _string(output.get("summary_detailed")),
@@ -214,7 +226,7 @@ def get_video_detail(
 def facet_values(conn: psycopg.Connection[Any]) -> dict[str, list[dict[str, Any]]]:
     """Return values actually present in the latest summary for each video."""
     result: dict[str, list[dict[str, Any]]] = {}
-    for facet in FACETS:
+    for facet in CONTENT_FACETS:
         if facet in {"topic", "purpose"}:
             key = "topics" if facet == "topic" else facet
             value_rows = f"""
@@ -251,6 +263,25 @@ def facet_values(conn: psycopg.Connection[Any]) -> dict[str, list[dict[str, Any]
             result[facet] = [
                 {"value": value, "count": count} for value, count in cur.fetchall()
             ]
+
+    # Publisher is the deterministic layer: read the channel off the videos row,
+    # not the artifact, but count only videos that have a summary to show.
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            WITH latest_summaries AS ({_LATEST_SUMMARIES})
+            SELECT NULLIF(btrim(v.channel_title), '') AS value,
+                   count(DISTINCT summary.video_id)
+              FROM latest_summaries summary
+              JOIN videos v ON v.id = summary.video_id
+             WHERE NULLIF(btrim(v.channel_title), '') IS NOT NULL
+             GROUP BY v.channel_title
+             ORDER BY count(DISTINCT summary.video_id) DESC, lower(v.channel_title)
+            """
+        )
+        result["publisher"] = [
+            {"value": value, "count": count} for value, count in cur.fetchall()
+        ]
     return result
 
 

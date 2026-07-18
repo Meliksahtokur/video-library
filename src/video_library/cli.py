@@ -20,11 +20,16 @@ from video_library.adapters.codex import (
     CodexLlmProvider,
 )
 from video_library.adapters.youtube_api import YouTubeTranscriptApiProvider
+from video_library.adapters.youtube_metadata import OEmbedMetadataProvider
 from video_library.adapters.yt_dlp import YtDlpSubtitleProvider
 from video_library.models import SourceType
 from video_library.services import SourceRefError, add_source, ingest_refs
 from video_library.storage import Storage
-from video_library.worker import run_enrichment_worker, run_transcript_worker
+from video_library.worker import (
+    run_enrichment_worker,
+    run_metadata_worker,
+    run_transcript_worker,
+)
 
 
 def _localhost_host(value: str) -> str:
@@ -63,7 +68,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     worker = sub.add_parser("worker", help="run one bounded pass over a queue")
     worker.add_argument("--once", action="store_true", default=True, help=argparse.SUPPRESS)
-    worker.add_argument("--queue", choices=["transcript", "enrichment"], default="transcript")
+    worker.add_argument(
+        "--queue", choices=["transcript", "enrichment", "metadata"], default="transcript"
+    )
     worker.add_argument("--model", default=DEFAULT_MODEL, help="LLM model for the enrichment queue")
     worker.add_argument(
         "--reasoning-effort",
@@ -175,6 +182,28 @@ def _run(args: argparse.Namespace) -> int:
                 f"tokens: {report.input_tokens} in / {report.output_tokens} out"
             )
             return 0 if report.failed == 0 else 3
+
+        if args.command == "worker" and args.queue == "metadata":
+            report = run_metadata_worker(
+                storage,
+                OEmbedMetadataProvider(),
+                max_jobs=args.max_jobs,
+                owner=args.owner,
+                commit=conn.commit,
+            )
+            print(
+                f"claimed {report.claimed}  stored {report.stored}  "
+                f"not found {report.not_found}  failed {report.failed}  "
+                f"deferred {report.deferred}"
+            )
+            if report.blocked:
+                print(
+                    f"STOPPED: metadata endpoint {report.circuit_opened_on} — remaining "
+                    f"work deferred, not failed. Re-run later.",
+                    file=sys.stderr,
+                )
+                return 3
+            return 0
 
         if args.command == "worker":
             providers = [

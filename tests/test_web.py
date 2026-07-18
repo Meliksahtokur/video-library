@@ -48,15 +48,21 @@ def _summary(
     }
 
 
-def _seed_summary(conn: psycopg.Connection[Any], index: int, output: dict[str, Any]) -> int:
+def _seed_summary(
+    conn: psycopg.Connection[Any],
+    index: int,
+    output: dict[str, Any],
+    *,
+    channel_title: str | None = None,
+) -> int:
     with conn.cursor() as cur:
         cur.execute(
             """
-            INSERT INTO videos (youtube_video_id, state)
-            VALUES (%s, 'complete')
+            INSERT INTO videos (youtube_video_id, state, channel_title)
+            VALUES (%s, 'complete', %s)
             RETURNING id
             """,
-            (f"viewer-test-{index}",),
+            (f"viewer-test-{index}", channel_title),
         )
         row = cur.fetchone()
     assert row is not None
@@ -89,6 +95,7 @@ def seeded_library(conn: psycopg.Connection[Any]) -> dict[str, int]:
             purpose=["learning", "application"],
             content_type="tutorial",
         ),
+        channel_title="Orchard Labs",
     )
     second = _seed_summary(
         conn,
@@ -101,6 +108,7 @@ def seeded_library(conn: psycopg.Connection[Any]) -> dict[str, int]:
             purpose=["decision_making"],
             content_type="review",
         ),
+        channel_title="Kitchen Notes",
     )
     return {"first": first, "second": second}
 
@@ -140,16 +148,28 @@ def test_json_endpoints_have_the_documented_shapes(
         "topics",
         "language",
         "state",
+        "publisher",
     }
 
     facets = client.get("/api/facets")
     assert facets.status_code == 200
     facet_data = facets.json()
-    assert set(facet_data) == {"topic", "level", "purpose", "content_type", "language"}
+    assert set(facet_data) == {
+        "topic",
+        "level",
+        "purpose",
+        "content_type",
+        "language",
+        "publisher",
+    }
     assert {item["value"] for item in facet_data["topic"]} == {
         "agents",
         "automation",
         "cooking",
+    }
+    assert {item["value"] for item in facet_data["publisher"]} == {
+        "Orchard Labs",
+        "Kitchen Notes",
     }
     assert all(set(item) == {"value", "count"} for values in facet_data.values() for item in values)
 
@@ -167,6 +187,7 @@ def test_json_endpoints_have_the_documented_shapes(
             "topics": ["automation"],
         }
     ]
+    assert record["publisher"] == "Orchard Labs"
     assert record["provenance"]["model"] == "test-model"
     assert record["provenance"]["prompt_version"] == "test-prompt"
     assert record["provenance"]["taxonomy_version"] == "test-taxonomy"
@@ -187,6 +208,11 @@ def test_search_facets_and_cursor_actually_narrow_results(
         "/api/videos", params={"facet": "purpose", "value": "application"}
     ).json()
     assert [item["video_id"] for item in by_purpose] == [seeded_library["first"]]
+
+    by_publisher = client.get(
+        "/api/videos", params={"facet": "publisher", "value": "Kitchen Notes"}
+    ).json()
+    assert [item["video_id"] for item in by_publisher] == [seeded_library["second"]]
 
     page_after_newest = client.get(
         "/api/videos", params={"cursor": seeded_library["second"]}

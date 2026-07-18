@@ -7,9 +7,10 @@
   <a class="back-link" href="/">← Back to library</a>
 
   <header class="detail-header">
-    <p class="eyebrow">Video {{ video.video_id }}</p>
+    <p class="eyebrow">{% if video.publisher %}{{ video.publisher }}{% else %}Video {{ video.video_id }}{% endif %}</p>
     <h1>{{ video.label }}</h1>
     <div class="detail-axes">
+      {% if video.publisher %}<span class="chip chip-publisher">{{ video.publisher }}</span>{% endif %}
       {% for topic in video.topics %}<span class="chip chip-active">{{ topic }}</span>{% endfor %}
       {% if video.level %}<span class="chip">{{ video.level }}</span>{% endif %}
       {% if video.content_type %}<span class="chip">{{ video.content_type | replace('_', ' ') }}</span>{% endif %}

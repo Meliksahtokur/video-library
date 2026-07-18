@@ -31,8 +31,10 @@ from video_library.models import (
     TranscriptStatus,
     VideoState,
 )
-from video_library.protocols import LlmProvider, TranscriptProvider
+from video_library.protocols import LlmProvider, MetadataProvider, TranscriptProvider
 from video_library.storage import Job, Storage
+
+FETCH_METADATA = "fetch_metadata"
 
 PACING_MIN_SECONDS = 4.0
 PACING_MAX_SECONDS = 8.0
@@ -343,6 +345,102 @@ def run_transcript_worker(
         keep_going = process_transcript_job(
             storage, job, providers, languages, sleep=sleep, jitter=jitter, report=report
         )
+        commit()
+        if not keep_going:
+            break
+
+    return report
+
+
+def process_metadata_job(
+    storage: Storage,
+    job: Job,
+    provider: MetadataProvider,
+    *,
+    report: WorkerReport,
+) -> bool:
+    """Fetch one video's title and publisher. Returns False when the run must stop.
+
+    Metadata is orthogonal to the transcript/enrichment state machine, so a
+    success or failure here never moves `VideoState`; it only fills the publisher
+    columns. The block handling mirrors the transcript worker because it shares an
+    origin surface: a refusal parks the whole queue rather than the next caller
+    walking back into it.
+    """
+    identity = storage.video_identity(job.subject_id)
+    if identity is None:
+        storage.fail(job.id, error_class=ErrorClass.UNKNOWN, error_summary="video row missing")
+        report.failed += 1
+        return True
+    youtube_id, _ = identity
+
+    result = provider.fetch(youtube_id)
+
+    if result.error_class in BLOCKING_ERRORS:
+        storage.defer(job.id, retry_in=BLOCK_COOLDOWN, error_class=result.error_class)
+        also_deferred = storage.defer_queue(
+            job_type=job.job_type,
+            retry_in=BLOCK_COOLDOWN,
+            error_class=result.error_class,
+            exclude_job_id=job.id,
+        )
+        report.deferred += 1 + also_deferred
+        report.circuit_opened_on = result.error_class
+        return False
+
+    if result.status is TranscriptStatus.FOUND:
+        assert result.metadata is not None
+        storage.set_video_metadata(
+            job.subject_id,
+            title=result.metadata.title,
+            channel_title=result.metadata.channel_title,
+            channel_id=result.metadata.channel_id,
+        )
+        storage.complete(job.id)
+        report.stored += 1
+        return True
+
+    error_class = result.error_class or ErrorClass.UNKNOWN
+    report.errors[error_class.value] = report.errors.get(error_class.value, 0) + 1
+
+    if result.status is TranscriptStatus.NOT_FOUND:
+        # Private, removed or embedding-disabled: no title to fetch, not a retry.
+        storage.fail(job.id, error_class=error_class, error_summary=result.error_summary)
+        report.not_found += 1
+        return True
+
+    retry_in = RETRY_BACKOFF if result.status is TranscriptStatus.RETRYABLE_ERROR else None
+    state = storage.fail(
+        job.id, error_class=error_class, error_summary=result.error_summary, retry_in=retry_in
+    )
+    if state.value == "failed":
+        report.failed += 1
+    return True
+
+
+def run_metadata_worker(
+    storage: Storage,
+    provider: MetadataProvider,
+    *,
+    max_jobs: int,
+    owner: str = "worker-1",
+    sleep: Callable[[float], None] = time.sleep,
+    jitter: Callable[[float, float], float] = random.uniform,
+    commit: Callable[[], None] = lambda: None,
+) -> WorkerReport:
+    """Claim up to `max_jobs` metadata jobs, paced, stopping on a block."""
+    report = WorkerReport()
+
+    for index in range(max_jobs):
+        job = storage.claim(job_type=FETCH_METADATA, owner=owner)
+        if job is None:
+            break
+        report.claimed += 1
+
+        if index > 0:
+            sleep(_sleep_seconds(jitter))
+
+        keep_going = process_metadata_job(storage, job, provider, report=report)
         commit()
         if not keep_going:
             break

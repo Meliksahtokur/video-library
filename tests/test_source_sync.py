@@ -55,7 +55,8 @@ def test_repeat_scan_reports_new_and_already_present_without_duplicate_work(
     assert second == SyncReport(seen=3, new=1, already_present=2, removed=0)
     assert _count(conn, "videos") == 3
     assert _count(conn, "playlist_videos") == 3
-    assert _count(conn, "jobs") == 3
+    # Two jobs per new video: fetch_transcript + fetch_metadata.
+    assert _count(conn, "jobs") == 6
 
 
 def test_known_video_is_already_present_when_first_seen_in_another_source(
@@ -79,7 +80,8 @@ def test_known_video_is_already_present_when_first_seen_in_another_source(
     assert report == SyncReport(seen=1, new=0, already_present=1, removed=0)
     assert _count(conn, "videos") == 1
     assert _count(conn, "playlist_videos") == 2
-    assert _count(conn, "jobs") == 1
+    # One new video: fetch_transcript + fetch_metadata.
+    assert _count(conn, "jobs") == 2
 
 
 def test_complete_scan_marks_only_newly_absent_memberships_removed(
@@ -120,7 +122,8 @@ def test_overlapping_pages_count_each_video_identity_once(
 
     assert report == SyncReport(seen=2, new=2, already_present=0, removed=0)
     assert _count(conn, "videos") == 2
-    assert _count(conn, "jobs") == 2
+    # Two new videos, two jobs each: fetch_transcript + fetch_metadata.
+    assert _count(conn, "jobs") == 4
     assert provider.calls == [(playlist_ref, None), (playlist_ref, "page2")]
 
 

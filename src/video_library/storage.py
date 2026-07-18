@@ -201,6 +201,28 @@ class Storage:
                 (duration_ms, video_id),
             )
 
+    def set_video_metadata(
+        self,
+        video_id: int,
+        *,
+        title: str,
+        channel_title: str | None,
+        channel_id: str | None,
+    ) -> None:
+        """Record the deterministic publisher layer for a video (taxonomy.md §0)."""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE videos
+                   SET title = %s,
+                       channel_title = %s,
+                       channel_id = %s,
+                       updated_at = now()
+                 WHERE id = %s
+                """,
+                (title, channel_title, channel_id, video_id),
+            )
+
     def get_video_state(self, video_id: int) -> VideoState | None:
         with self._conn.cursor() as cur:
             cur.execute("SELECT state FROM videos WHERE id = %s", (video_id,))

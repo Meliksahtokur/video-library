@@ -49,6 +49,7 @@
       {% for video in videos %}
         <article class="video-card">
           <div class="card-meta">
+            {% if video.publisher %}<span class="card-publisher">{{ video.publisher }}</span>{% endif %}
             {% if video.language %}<span>{{ video.language }}</span>{% endif %}
             <span>{{ video.state | replace('_', ' ') }}</span>
           </div>

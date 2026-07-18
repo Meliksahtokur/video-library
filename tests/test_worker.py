@@ -199,12 +199,16 @@ def test_a_block_defers_the_job_and_stops_the_run(storage: Storage) -> None:
     # back into it.
     assert report.deferred == 2
     with storage._conn.cursor() as cur:  # noqa: SLF001
-        cur.execute("SELECT count(*) FROM jobs WHERE state = 'pending'")
-        assert cur.fetchone() == (0,), "no job may stay claimable while the circuit is open"
+        cur.execute(
+            "SELECT count(*) FROM jobs WHERE state = 'pending' AND job_type = 'fetch_transcript'"
+        )
+        assert cur.fetchone() == (0,), "no transcript job may stay claimable while the circuit is open"
 
     with storage._conn.cursor() as cur:  # noqa: SLF001
         cur.execute(
-            "SELECT state, attempt FROM jobs WHERE subject_id = %s", (blocked_video,)
+            "SELECT state, attempt FROM jobs "
+            "WHERE subject_id = %s AND job_type = 'fetch_transcript'",
+            (blocked_video,),
         )
         state, attempt = cur.fetchone()  # type: ignore[misc]
 
@@ -455,8 +459,9 @@ def test_ingest_is_idempotent_across_runs(storage: Storage) -> None:
     with storage._conn.cursor() as cur:  # noqa: SLF001
         cur.execute("SELECT count(*) FROM videos")
         assert cur.fetchone() == (2,)
+        # Two jobs per new video: fetch_transcript + fetch_metadata.
         cur.execute("SELECT count(*) FROM jobs")
-        assert cur.fetchone() == (2,)
+        assert cur.fetchone() == (4,)
 
 
 def test_ingest_skips_blanks_and_comments(storage: Storage) -> None:

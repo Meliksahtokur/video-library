@@ -234,6 +234,40 @@ class TranscriptResult:
 
 
 @dataclass(frozen=True, slots=True)
+class VideoMetadata:
+    """The deterministic publisher layer for one video (taxonomy.md §0).
+
+    No LLM: title and publisher identity come straight from video metadata.
+    `channel_id` is a stable publisher key parsed from the channel URL — a `UC…`
+    id when the source gives one, otherwise the `@handle`.
+    """
+
+    title: str
+    channel_title: str | None = None
+    channel_id: str | None = None
+    channel_url: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MetadataResult:
+    """What a MetadataProvider returns. `status` reuses TranscriptStatus as the
+    generic fetch outcome (found / not_found / retryable / terminal)."""
+
+    status: TranscriptStatus
+    provider: str
+    metadata: VideoMetadata | None = None
+    error_class: ErrorClass | None = None
+    error_summary: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.status is TranscriptStatus.FOUND and self.metadata is None:
+            raise ValueError("a found metadata result must carry metadata")
+        if self.status in (TranscriptStatus.RETRYABLE_ERROR, TranscriptStatus.TERMINAL_ERROR):
+            if self.error_class is None:
+                raise ValueError(f"{self.status} must carry an error_class")
+
+
+@dataclass(frozen=True, slots=True)
 class DiscoveredVideo:
     youtube_video_id: str
     title: str | None = None
