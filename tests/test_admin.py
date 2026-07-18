@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator, Generator
 from typing import Any
 
@@ -366,6 +367,32 @@ def test_logs_endpoint_is_sse_and_loopback_guarded(
 
     forbidden = admin_client.get("/admin/logs", headers={"Host": "example.invalid"})
     assert forbidden.status_code == 403
+
+
+def test_log_stream_shows_current_run_then_follows_service_restarts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commands: list[list[str]] = []
+
+    async def finite_process(command: list[str]) -> AsyncGenerator[str, None]:
+        commands.append(command)
+        yield "history" if "_SYSTEMD_INVOCATION_ID=current-run" in command else "live"
+
+    monkeypatch.setattr(web.shutil, "which", lambda _name: "/usr/bin/journalctl")
+    monkeypatch.setattr(web, "worker_service_invocation_id", lambda: "current-run")
+    monkeypatch.setattr(web, "_stream_process", finite_process)
+
+    async def collect() -> list[str]:
+        return [event async for event in web.stream_worker_logs()]
+
+    events = asyncio.run(collect())
+
+    assert "data: history\n\n" in events
+    assert "event: notice\ndata: following worker activity across restarts\n\n" in events
+    assert "data: live\n\n" in events
+    assert "-f" not in commands[0]
+    assert commands[1][commands[1].index("-u") + 1] == "video-library-worker.service"
+    assert commands[1][commands[1].index("-n") + 1] == "0"
 
 
 def test_worker_controls_are_loopback_guarded_and_report_result(

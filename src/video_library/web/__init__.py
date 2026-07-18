@@ -37,6 +37,7 @@ from video_library.services import (
 )
 from video_library.storage import Storage
 from video_library.worker_service import (
+    UNIT_NAME,
     WorkerServiceError,
     control_worker_service,
     worker_service_invocation_id,
@@ -153,14 +154,34 @@ async def stream_worker_logs():
     if journalctl:
         yielded = False
         invocation_id = worker_service_invocation_id()
-        history_lines = "50" if invocation_id else "0"
-        command = [journalctl, "--user", "-f", "-n", history_lines, "-o", "cat"]
         if invocation_id:
-            command.append(f"_SYSTEMD_INVOCATION_ID={invocation_id}")
             yield "event: notice\ndata: showing the current worker run only\n\n"
-        else:
-            yield "event: notice\ndata: showing new worker log entries only\n\n"
-        async for line in _stream_process(command):
+            history_command = [
+                journalctl,
+                "--user",
+                "-n",
+                "50",
+                "-o",
+                "cat",
+                f"_SYSTEMD_INVOCATION_ID={invocation_id}",
+            ]
+            async for line in _stream_process(history_command):
+                yielded = True
+                yield f"data: {line}\n\n"
+
+        yield "event: notice\ndata: following worker activity across restarts\n\n"
+        follow_command = [
+            journalctl,
+            "--user",
+            "-u",
+            UNIT_NAME,
+            "-f",
+            "-n",
+            "0",
+            "-o",
+            "cat",
+        ]
+        async for line in _stream_process(follow_command):
             yielded = True
             yield f"data: {line}\n\n"
         if yielded:
