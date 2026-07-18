@@ -57,6 +57,36 @@ DEFAULT_HEARTBEAT_SECONDS = 30.0
 BLOCKING_ERRORS = frozenset({ErrorClass.BLOCKED, ErrorClass.RATE_LIMITED})
 
 
+def _job_log(
+    event: str,
+    job: Job,
+    *,
+    queue: str,
+    provider: str | None = None,
+    model: str | None = None,
+    state: str | None = None,
+) -> None:
+    """Emit one identifier-safe lifecycle line for journald and the admin SSE."""
+    fields = [
+        f"event={event}",
+        f"queue={queue}",
+        f"job_id={job.id}",
+        f"attempt={job.attempt}/{job.max_attempts}",
+    ]
+    if provider:
+        fields.append(f"provider={provider}")
+    if model:
+        fields.append(f"model={model}")
+    if state:
+        fields.append(f"state={state}")
+    print(f"worker {' '.join(fields)}", flush=True)
+
+
+def _stored_job_state(storage: Storage, job_id: int) -> str:
+    row = storage.job_row(job_id)
+    return "missing" if row is None else str(row["state"])
+
+
 @dataclass
 class WorkerReport:
     claimed: int = 0
@@ -314,6 +344,7 @@ def run_enrichment_worker(
     max_jobs: int,
     owner: str = "worker-1",
     commit: Callable[[], None] = lambda: None,
+    on_job_start: Callable[[Job], None] = lambda _job: None,
 ) -> EnrichmentReport:
     report = EnrichmentReport()
 
@@ -322,7 +353,26 @@ def run_enrichment_worker(
         if job is None:
             break
         report.claimed += 1
+        # Make the running claim visible before the long LLM call. A crash can
+        # then be observed and recovered through the existing lease.
+        commit()
+        _job_log(
+            "job_started",
+            job,
+            queue="enrich_video",
+            provider=llm.name,
+            model=llm.model,
+        )
+        on_job_start(job)
         process_enrichment_job(storage, job, llm, report=report)
+        _job_log(
+            "job_finished",
+            job,
+            queue="enrich_video",
+            provider=llm.name,
+            model=llm.model,
+            state=_stored_job_state(storage, job.id),
+        )
         commit()
 
     return report
@@ -338,6 +388,7 @@ def run_transcript_worker(
     sleep: Callable[[float], None] = time.sleep,
     jitter: Callable[[float, float], float] = random.uniform,
     commit: Callable[[], None] = lambda: None,
+    on_job_start: Callable[[Job], None] = lambda _job: None,
 ) -> WorkerReport:
     """Claim up to `max_jobs` fetch jobs, paced, stopping on a block.
 
@@ -351,12 +402,28 @@ def run_transcript_worker(
         if job is None:
             break
         report.claimed += 1
+        commit()
+        provider_names = ",".join(provider.name for provider in providers)
+        _job_log(
+            "job_started",
+            job,
+            queue="fetch_transcript",
+            provider=provider_names,
+        )
+        on_job_start(job)
 
         if index > 0:
             sleep(_sleep_seconds(jitter))
 
         keep_going = process_transcript_job(
             storage, job, providers, languages, sleep=sleep, jitter=jitter, report=report
+        )
+        _job_log(
+            "job_finished",
+            job,
+            queue="fetch_transcript",
+            provider=provider_names,
+            state=_stored_job_state(storage, job.id),
         )
         commit()
         if not keep_going:
@@ -445,6 +512,7 @@ def run_metadata_worker(
     sleep: Callable[[float], None] = time.sleep,
     jitter: Callable[[float, float], float] = random.uniform,
     commit: Callable[[], None] = lambda: None,
+    on_job_start: Callable[[Job], None] = lambda _job: None,
 ) -> WorkerReport:
     """Claim up to `max_jobs` metadata jobs, paced, stopping on a block."""
     report = WorkerReport()
@@ -454,11 +522,26 @@ def run_metadata_worker(
         if job is None:
             break
         report.claimed += 1
+        commit()
+        _job_log(
+            "job_started",
+            job,
+            queue=FETCH_METADATA,
+            provider=provider.name,
+        )
+        on_job_start(job)
 
         if index > 0:
             sleep(_sleep_seconds(jitter))
 
         keep_going = process_metadata_job(storage, job, provider, report=report)
+        _job_log(
+            "job_finished",
+            job,
+            queue=FETCH_METADATA,
+            provider=provider.name,
+            state=_stored_job_state(storage, job.id),
+        )
         commit()
         if not keep_going:
             break
@@ -531,6 +614,7 @@ def run_source_sync_worker(
     max_jobs: int,
     owner: str = "worker-1",
     commit: Callable[[], None] = lambda: None,
+    on_job_start: Callable[[Job], None] = lambda _job: None,
 ) -> WorkerReport:
     report = WorkerReport()
     for _ in range(max_jobs):
@@ -538,7 +622,22 @@ def run_source_sync_worker(
         if job is None:
             break
         report.claimed += 1
+        commit()
+        _job_log(
+            "job_started",
+            job,
+            queue=SYNC_SOURCE,
+            provider=provider.name,
+        )
+        on_job_start(job)
         keep_going = process_source_sync_job(storage, job, provider, report=report)
+        _job_log(
+            "job_finished",
+            job,
+            queue=SYNC_SOURCE,
+            provider=provider.name,
+            state=_stored_job_state(storage, job.id),
+        )
         commit()
         if not keep_going:
             break
@@ -613,6 +712,7 @@ def run_daemon(
         storage.commit()
 
     heartbeat(note="starting")
+    print(f"worker event=daemon_started worker_id={worker_id}", flush=True)
 
     while not _stop_requested(stop):
         claimed = 0
@@ -660,6 +760,7 @@ def run_daemon(
                     max_jobs=DAEMON_JOBS_PER_QUEUE,
                     owner=worker_id,
                     commit=storage.commit,
+                    on_job_start=lambda _job: heartbeat(queue=queue, note="running"),
                 )
             elif queue == "transcript":
                 report = run_transcript_worker(
@@ -671,6 +772,7 @@ def run_daemon(
                     sleep=sleep,
                     jitter=jitter,
                     commit=storage.commit,
+                    on_job_start=lambda _job: heartbeat(queue=queue, note="running"),
                 )
             elif queue == "metadata":
                 report = run_metadata_worker(
@@ -681,6 +783,7 @@ def run_daemon(
                     sleep=sleep,
                     jitter=jitter,
                     commit=storage.commit,
+                    on_job_start=lambda _job: heartbeat(queue=queue, note="running"),
                 )
             else:
                 report = run_enrichment_worker(
@@ -689,6 +792,7 @@ def run_daemon(
                     max_jobs=DAEMON_JOBS_PER_QUEUE,
                     owner=worker_id,
                     commit=storage.commit,
+                    on_job_start=lambda _job: heartbeat(queue=queue, note="running"),
                 )
 
             claimed += report.claimed
@@ -724,6 +828,7 @@ def run_daemon(
             idle_cap,
             max(0.0, jitter(idle_delay * 0.9, idle_delay * 1.1)),
         )
+        print(f"worker event=idle next_poll_seconds={sleep_seconds:.1f}", flush=True)
         _sleep_with_heartbeats(
             storage,
             worker_id=worker_id,
@@ -736,3 +841,4 @@ def run_daemon(
         idle_delay = min(idle_delay * 2, idle_cap)
 
     heartbeat(note="stopped")
+    print(f"worker event=daemon_stopped worker_id={worker_id}", flush=True)

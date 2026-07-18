@@ -16,11 +16,13 @@ from video_library.models import (
     ErrorClass,
     MetadataResult,
     SourceType,
+    TranscriptResult,
     TranscriptStatus,
+    VideoState,
 )
 from video_library.services import add_source, ingest_video
 from video_library.storage import Storage
-from video_library.worker import run_daemon
+from video_library.worker import run_daemon, run_enrichment_worker
 
 pytestmark = pytest.mark.postgres
 
@@ -130,6 +132,53 @@ def test_one_daemon_cycle_processes_due_work_and_commits(
         assert cur.fetchone() == (1,)
         cur.execute("SELECT queue, note FROM worker_heartbeats WHERE worker_id = 'daemon-one'")
         assert cur.fetchone() == (None, "stopped")
+
+
+def test_long_enrichment_claim_is_visible_and_emits_lifecycle_logs(
+    storage: Storage,
+    migrated_dsn: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    video_id = _seed_video(storage)
+    storage.save_transcript(
+        video_id=video_id,
+        result=TranscriptResult(
+            status=TranscriptStatus.FOUND,
+            provider="daemon-test",
+            language="en",
+            is_generated=False,
+            segments=segments("visible running claim"),
+        ),
+    )
+    storage.advance_video_state(video_id, VideoState.TRANSCRIPT_READY)
+    storage.advance_video_state(video_id, VideoState.ENRICHMENT_PENDING)
+    storage.enqueue(job_type="enrich_video", subject_type="video", subject_id=video_id)
+    observed_states: list[str] = []
+
+    def observe_committed_claim(_job: object) -> None:
+        with psycopg.connect(migrated_dsn) as observer, observer.cursor() as cur:
+            cur.execute(
+                "SELECT state::text FROM jobs WHERE job_type = 'enrich_video' "
+                "ORDER BY id DESC LIMIT 1"
+            )
+            row = cur.fetchone()
+            assert row is not None
+            observed_states.append(row[0])
+
+    run_enrichment_worker(
+        storage,
+        FakeLlmProvider(_llm_output()),
+        max_jobs=1,
+        commit=storage.commit,
+        on_job_start=observe_committed_claim,
+    )
+
+    assert observed_states == ["running"]
+    logs = capsys.readouterr().out
+    assert "event=job_started queue=enrich_video" in logs
+    assert "provider=fake_llm model=fake-model-1" in logs
+    assert "event=job_finished queue=enrich_video" in logs
+    assert "state=succeeded" in logs
 
 
 def test_empty_daemon_cycle_requests_sleep(storage: Storage) -> None:
