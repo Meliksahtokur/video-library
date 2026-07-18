@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Add History · Video Library{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="{{ url_for('static', path='/admin/admin.css') }}?v=6">
+{% endblock %}
+{% block header_actions %}{% endblock %}
+{% block local_badge %}<span class="local-badge admin-local-badge">Local · ingest history</span>{% endblock %}
+{% block content %}
+<main class="page-shell admin-shell admin-list-page">
+  <header class="admin-hero compact-hero">
+    <div>
+      <p class="eyebrow">Append-only record</p>
+      <h1>Add history</h1>
+      <p class="lede">See the original input, its canonical destination, and request the existing worker path again.</p>
+    </div>
+    <a class="viewer-link" href="/">Open read viewer</a>
+  </header>
+  {% set active_admin_page = "history" %}{% include "admin/_nav.html" %}
+
+  <form class="panel admin-search" method="get" action="/admin/history">
+    <label for="history-q">Search URL, title, video/source ID, or status</label>
+    <div class="search-row">
+      <input id="history-q" name="q" value="{{ q }}" type="search" maxlength="500">
+      <button type="submit">Search</button>
+      {% if q %}<a class="secondary-link" href="/admin/history">Clear</a>{% endif %}
+    </div>
+  </form>
+
+  {% if message %}
+    <p class="action-message{% if message_is_error %} action-message-error{% endif %}"
+       role="{% if message_is_error %}alert{% else %}status{% endif %}">{{ message }}</p>
+  {% endif %}
+
+  <section class="record-list" aria-label="Add Videos history">
+  {% for submission in history %}
+    <article class="panel history-card">
+      <header class="record-heading">
+        <div>
+          <p class="panel-kicker">{{ submission.input_kind }}{% if submission.is_legacy %} · legacy reconstruction{% endif %}</p>
+          <h2>{{ submission.raw_input }}</h2>
+        </div>
+        <span class="status-badge status-{% if submission.status in ['queued', 'accepted', 'legacy'] %}clear{% else %}stale{% endif %}">{{ submission.status | replace('_', ' ') }}</span>
+      </header>
+      <dl class="record-meta">
+        <div><dt>Added</dt><dd>{{ submission.created_at }}</dd></div>
+        <div><dt>Canonical target</dt><dd>{% if submission.canonical_url %}<a href="{{ submission.canonical_url }}" target="_blank" rel="noopener noreferrer">{{ submission.canonical_url }}</a>{% else %}See resolved items{% endif %}</dd></div>
+        {% if submission.rerun_of_id %}<div><dt>Rerun of</dt><dd>#{{ submission.rerun_of_id }}</dd></div>{% endif %}
+      </dl>
+      {% if submission.failure_summary %}<p class="action-message action-message-error">{{ submission.failure_summary }}</p>{% endif %}
+      <details class="record-details">
+        <summary>Resolved targets ({{ submission['items'] | length }})</summary>
+        <div class="record-items">
+        {% for item in submission['items'] %}
+          <div class="record-item">
+            <div>
+              <strong>{{ item.video_title or item.source_title or item.raw_item_ref }}</strong>
+              <p class="muted">{{ item.status | replace('_', ' ') }} · {{ item.input_kind }}</p>
+              {% if item.canonical_url %}<a href="{{ item.canonical_url }}" target="_blank" rel="noopener noreferrer">Open canonical target</a>{% endif %}
+            </div>
+            {% if item.video_id %}
+              <form method="post" action="/admin/history/{{ submission.id }}/videos/{{ item.video_id }}/rerun">
+                <button type="submit" class="secondary-button">Run again</button>
+              </form>
+            {% elif item.playlist_id %}
+              <form method="post" action="/admin/history/{{ submission.id }}/sources/{{ item.playlist_id }}/rerun">
+                <button type="submit" class="secondary-button">Run again</button>
+              </form>
+            {% endif %}
+          </div>
+        {% endfor %}
+        </div>
+      </details>
+    </article>
+  {% else %}
+    <div class="panel empty-records"><h2>No matching history</h2><p class="muted">New Add Videos submissions appear here after migration.</p></div>
+  {% endfor %}
+  </section>
+</main>
+{% endblock %}

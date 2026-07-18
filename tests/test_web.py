@@ -318,3 +318,9 @@ def test_serve_defaults_to_loopback_and_rejects_public_interfaces() -> None:
 
     with pytest.raises(SystemExit):
         _build_parser().parse_args(["serve", "--host", "0.0.0.0"])
+
+
+def test_source_sync_due_cli_is_bounded() -> None:
+    args = _build_parser().parse_args(["source-sync-due", "--limit", "25"])
+    assert args.command == "source-sync-due"
+    assert args.limit == 25

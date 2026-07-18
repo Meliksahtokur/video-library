@@ -28,7 +28,12 @@ from video_library.adapters.youtube_metadata import OEmbedMetadataProvider
 from video_library.adapters.yt_dlp import YtDlpSubtitleProvider
 from video_library.adapters.yt_dlp_discovery import YtDlpDiscoveryProvider
 from video_library.models import SourceType
-from video_library.services import SourceRefError, add_source, ingest_refs
+from video_library.services import (
+    SourceRefError,
+    add_source,
+    enqueue_due_source_syncs,
+    ingest_refs,
+)
 from video_library.storage import Storage
 from video_library.worker import (
     run_daemon,
@@ -74,6 +79,11 @@ def _build_parser() -> argparse.ArgumentParser:
     source_add.add_argument("--title")
 
     sub.add_parser("source-list", help="list registered sources")
+
+    source_sync_due = sub.add_parser(
+        "source-sync-due", help="enqueue scheduled playlist/channel scans that are due"
+    )
+    source_sync_due.add_argument("--limit", type=int, default=100)
 
     ingest = sub.add_parser("ingest", help="import videos from URLs/IDs or a link-list file")
     ingest.add_argument("refs", nargs="*", help="video URLs or IDs")
@@ -169,6 +179,12 @@ def _run(args: argparse.Namespace) -> int:
             )
             conn.commit()
             print(f"source {source_id}")
+            return 0
+
+        if args.command == "source-sync-due":
+            due, queued = enqueue_due_source_syncs(storage, limit=args.limit)
+            conn.commit()
+            print(f"due {due}  queued {queued}  already active {due - queued}")
             return 0
 
         if args.command == "ingest":

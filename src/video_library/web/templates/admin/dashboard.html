@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Control Panel · Video Library{% endblock %}
 {% block head %}
-  <link rel="stylesheet" href="{{ url_for('static', path='/admin/admin.css') }}?v=5">
+  <link rel="stylesheet" href="{{ url_for('static', path='/admin/admin.css') }}?v=6">
   <script src="{{ url_for('static', path='/admin/chart.min.js') }}" defer></script>
-  <script src="{{ url_for('static', path='/admin/admin.js') }}?v=5" defer></script>
+  <script src="{{ url_for('static', path='/admin/admin.js') }}?v=6" defer></script>
 {% endblock %}
 {% block header_actions %}{% endblock %}
 {% block local_badge %}<span class="local-badge admin-local-badge">Local · control panel</span>{% endblock %}
@@ -17,13 +17,14 @@
     </div>
     <a class="viewer-link" href="/">Open read viewer</a>
   </header>
+  {% set active_admin_page = "control" %}{% include "admin/_nav.html" %}
 
   <section class="admin-actions" aria-labelledby="actions-heading">
     <div class="panel ingest-panel">
       <p class="panel-kicker">Ingest</p>
       <h2 id="actions-heading">Add videos</h2>
       <form hx-post="/admin/ingest" hx-target="#queue-panel" hx-swap="outerHTML">
-        <label for="refs">One YouTube video or public playlist URL/ID per line</label>
+        <label for="refs">One YouTube video, public playlist, or channel URL/ID per line</label>
         <textarea id="refs" name="refs" rows="6" required></textarea>
         <button type="submit">Add and enqueue</button>
       </form>

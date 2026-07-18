@@ -530,5 +530,13 @@ def test_mixed_admin_refs_are_validated_and_partitioned() -> None:
             "https://youtube.com/playlist?list=PLaVnBFBK4PI4",
         ]
     )
-    assert videos == ["aaaaaaaaaaa"]
-    assert playlists == ["PLaVnBFBK4PI4"]
+    assert videos == ["https://youtu.be/aaaaaaaaaaa"]
+    assert playlists == ["https://youtube.com/playlist?list=PLaVnBFBK4PI4"]
+
+
+def test_mixed_admin_refs_accept_public_channel_handles() -> None:
+    videos, sources = partition_ingest_refs(
+        ["bbbbbbbbbbb", "https://www.youtube.com/@Video_Library/videos"]
+    )
+    assert videos == ["bbbbbbbbbbb"]
+    assert sources == ["https://www.youtube.com/@Video_Library/videos"]

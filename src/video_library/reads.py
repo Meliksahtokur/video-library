@@ -400,7 +400,7 @@ def list_sources(
             f"""
             SELECT p.id, p.source_type::text, p.youtube_ref, p.title, p.active,
                    p.last_attempt_at, p.last_success_at, p.last_error,
-                   p.next_scheduled_at, p.last_synced_at,
+                   p.next_scheduled_at, p.sync_interval_hours, p.last_synced_at,
                    latest.finished_at AS latest_sync_at,
                    latest.seen_count AS latest_seen,
                    latest.new_count AS latest_new,

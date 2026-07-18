@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Managed Sources · Video Library{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="{{ url_for('static', path='/admin/admin.css') }}?v=6">
+{% endblock %}
+{% block header_actions %}{% endblock %}
+{% block local_badge %}<span class="local-badge admin-local-badge">Local · source manager</span>{% endblock %}
+{% block content %}
+<main class="page-shell admin-shell admin-list-page">
+  <header class="admin-hero compact-hero">
+    <div>
+      <p class="eyebrow">Recurring discovery</p>
+      <h1>Sources</h1>
+      <p class="lede">Registered playlists and channels. Sync requests only enqueue work for the supervised daemon.</p>
+    </div>
+    <a class="viewer-link" href="/">Open read viewer</a>
+  </header>
+  {% set active_admin_page = "sources" %}{% include "admin/_nav.html" %}
+
+  <form class="panel admin-search" method="get" action="/admin/sources">
+    <label for="source-q">Search title or YouTube source reference</label>
+    <div class="search-row">
+      <input id="source-q" name="q" value="{{ q }}" type="search" maxlength="500">
+      <button type="submit">Search</button>
+      {% if q %}<a class="secondary-link" href="/admin/sources">Clear</a>{% endif %}
+    </div>
+  </form>
+
+  {% if message %}
+    <p class="action-message{% if message_is_error %} action-message-error{% endif %}"
+       role="{% if message_is_error %}alert{% else %}status{% endif %}">{{ message }}</p>
+  {% endif %}
+
+  <section class="record-list" aria-label="Managed sources">
+  {% for source in sources %}
+    <article class="panel source-card">
+      <header class="record-heading">
+        <div>
+          <p class="panel-kicker">{{ source.source_type }} · every {{ source.sync_interval_hours }} hours</p>
+          <h2>{{ source.title or source.youtube_ref }}</h2>
+          <a href="{{ source.canonical_url }}" target="_blank" rel="noopener noreferrer">{{ source.canonical_url }}</a>
+        </div>
+        <form method="post" action="/admin/sources/{{ source.id }}/sync">
+          <button type="submit">Sync now</button>
+        </form>
+      </header>
+      <dl class="source-stats">
+        <div><dt>Last attempt</dt><dd>{{ source.last_attempt_at or "never" }}</dd></div>
+        <div><dt>Last success</dt><dd>{{ source.last_success_at or "never" }}</dd></div>
+        <div><dt>Next scan</dt><dd>{{ source.next_scheduled_at or "not scheduled" }}</dd></div>
+        <div><dt>Seen</dt><dd>{{ source.latest_seen if source.latest_seen is not none else "—" }}</dd></div>
+        <div><dt>New</dt><dd>{{ source.latest_new if source.latest_new is not none else "—" }}</dd></div>
+        <div><dt>Present</dt><dd>{{ source.latest_already_present if source.latest_already_present is not none else "—" }}</dd></div>
+        <div><dt>Removed</dt><dd>{{ source.latest_removed if source.latest_removed is not none else "—" }}</dd></div>
+      </dl>
+      {% if source.last_error %}<p class="action-message action-message-error">{{ source.last_error }}</p>{% endif %}
+      <details class="record-details">
+        <summary>Recent sync runs ({{ source.sync_history | length }})</summary>
+        <div class="table-scroll" tabindex="0">
+          <table class="source-run-table">
+            <thead><tr><th>Finished</th><th>Seen</th><th>New</th><th>Present</th><th>Removed</th><th>Error</th></tr></thead>
+            <tbody>
+            {% for run in source.sync_history %}
+              <tr>
+                <td>{{ run.finished_at or "running" }}</td><td>{{ run.seen_count }}</td>
+                <td>{{ run.new_count }}</td><td>{{ run.already_present_count }}</td>
+                <td>{{ run.removed_count }}</td><td>{{ run.error_summary or "—" }}</td>
+              </tr>
+            {% else %}<tr><td colspan="6">No sync run yet.</td></tr>{% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </article>
+  {% else %}
+    <div class="panel empty-records"><h2>No matching sources</h2><p class="muted">Paste a playlist or channel in Add videos to register it.</p></div>
+  {% endfor %}
+  </section>
+</main>
+{% endblock %}

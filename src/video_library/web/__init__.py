@@ -24,16 +24,22 @@ from video_library import db
 from video_library.reads import DEFAULT_LIMIT, FACETS
 from video_library.reads import facet_values as read_facet_values
 from video_library.reads import get_video_detail as read_video_detail
+from video_library.reads import get_ingest_submission as read_ingest_submission
 from video_library.reads import library_stats as read_library_stats
+from video_library.reads import list_ingest_history as read_ingest_history
+from video_library.reads import list_sources as read_sources
 from video_library.reads import list_videos as read_videos
 from video_library.reads import queue_metrics as read_queue_metrics
 from video_library.reads import queue_status as read_queue_status
+from video_library.reads import source_sync_history as read_source_sync_history
 from video_library.services import (
     enqueue_metadata_backfill,
     enqueue_reenrich,
     ingest_refs,
     partition_ingest_refs,
     queue_source_sync,
+    rerun_source,
+    rerun_video,
 )
 from video_library.storage import Storage
 from video_library.worker_service import (
@@ -316,6 +322,49 @@ def create_app(dsn: str | None = None) -> FastAPI:
             },
         )
 
+    def history_page_response(
+        request: Request,
+        conn: psycopg.Connection[Any],
+        *,
+        q: str = "",
+        message: str | None = None,
+        message_is_error: bool = False,
+    ) -> HTMLResponse:
+        summaries = read_ingest_history(conn, q=q or None, limit=100)
+        history = [read_ingest_submission(conn, row["id"]) for row in summaries]
+        return templates.TemplateResponse(
+            request=request,
+            name="admin/history.html",
+            context={
+                "history": [item for item in history if item is not None],
+                "q": q,
+                "message": message,
+                "message_is_error": message_is_error,
+            },
+        )
+
+    def sources_page_response(
+        request: Request,
+        conn: psycopg.Connection[Any],
+        *,
+        q: str = "",
+        message: str | None = None,
+        message_is_error: bool = False,
+    ) -> HTMLResponse:
+        sources = read_sources(conn, q=q or None, limit=100)
+        for source in sources:
+            source["sync_history"] = read_source_sync_history(conn, source["id"], limit=10)
+        return templates.TemplateResponse(
+            request=request,
+            name="admin/sources.html",
+            context={
+                "sources": sources,
+                "q": q,
+                "message": message,
+                "message_is_error": message_is_error,
+            },
+        )
+
     @app.get("/admin", response_class=HTMLResponse)
     def admin_page(request: Request, conn: Connection) -> HTMLResponse:
         return templates.TemplateResponse(
@@ -326,6 +375,22 @@ def create_app(dsn: str | None = None) -> FastAPI:
                 "service": worker_service_status(),
             },
         )
+
+    @app.get("/admin/history", response_class=HTMLResponse)
+    def admin_history(
+        request: Request,
+        conn: Connection,
+        q: Annotated[str | None, Query(max_length=500)] = None,
+    ) -> HTMLResponse:
+        return history_page_response(request, conn, q=q or "")
+
+    @app.get("/admin/sources", response_class=HTMLResponse)
+    def admin_sources(
+        request: Request,
+        conn: Connection,
+        q: Annotated[str | None, Query(max_length=500)] = None,
+    ) -> HTMLResponse:
+        return sources_page_response(request, conn, q=q or "")
 
     @app.get("/admin/queue", response_class=HTMLResponse)
     def admin_queue(request: Request, conn: Connection) -> HTMLResponse:
@@ -372,18 +437,81 @@ def create_app(dsn: str | None = None) -> FastAPI:
             )
             already_queued = len(set(playlist_refs)) - queued
             messages.append(
-                f"Queued {queued} playlist sync"
+                f"Queued {queued} source sync"
                 f"{f'; {already_queued} already queued' if already_queued else ''}."
             )
         if not messages:
             return queue_fragment(
                 request,
                 conn,
-                message="Paste at least one YouTube video or public playlist URL/ID.",
+                message="Paste at least one YouTube video, playlist, or channel URL/ID.",
                 message_is_error=True,
             )
         message = " ".join(messages)
         return queue_fragment(request, conn, message=message)
+
+    @app.post(
+        "/admin/history/{submission_id}/videos/{video_id}/rerun",
+        response_class=HTMLResponse,
+    )
+    def admin_history_rerun_video(
+        request: Request,
+        submission_id: int,
+        video_id: int,
+        conn: WriteConnection,
+    ) -> HTMLResponse:
+        require_loopback(request, check_origin=True)
+        detail = read_ingest_submission(conn, submission_id)
+        if detail is None or not any(item["video_id"] == video_id for item in detail["items"]):
+            raise HTTPException(status_code=404, detail="History video target not found")
+        result = rerun_video(
+            Storage(conn), video_id, rerun_of_submission_id=submission_id
+        )
+        return history_page_response(
+            request,
+            conn,
+            message=f"Video rerun: {result.status.replace('_', ' ')}.",
+        )
+
+    @app.post(
+        "/admin/history/{submission_id}/sources/{source_id}/rerun",
+        response_class=HTMLResponse,
+    )
+    def admin_history_rerun_source(
+        request: Request,
+        submission_id: int,
+        source_id: int,
+        conn: WriteConnection,
+    ) -> HTMLResponse:
+        require_loopback(request, check_origin=True)
+        detail = read_ingest_submission(conn, submission_id)
+        if detail is None or not any(
+            item["playlist_id"] == source_id for item in detail["items"]
+        ):
+            raise HTTPException(status_code=404, detail="History source target not found")
+        result = rerun_source(
+            Storage(conn), source_id, rerun_of_submission_id=submission_id
+        )
+        return history_page_response(
+            request,
+            conn,
+            message=f"Source rerun: {result.status.replace('_', ' ')}.",
+        )
+
+    @app.post("/admin/sources/{source_id}/sync", response_class=HTMLResponse)
+    def admin_source_sync_now(
+        request: Request, source_id: int, conn: WriteConnection
+    ) -> HTMLResponse:
+        require_loopback(request, check_origin=True)
+        try:
+            result = rerun_source(Storage(conn), source_id)
+        except ValueError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return sources_page_response(
+            request,
+            conn,
+            message=f"Sync request: {result.status.replace('_', ' ')}.",
+        )
 
     @app.post("/admin/videos/{video_id}/reenrich", response_class=HTMLResponse)
     def admin_reenrich(

@@ -1,0 +1,5 @@
+<nav class="admin-nav" aria-label="Admin sections">
+  <a href="/admin" {% if active_admin_page == "control" %}aria-current="page"{% endif %}>Control</a>
+  <a href="/admin/history" {% if active_admin_page == "history" %}aria-current="page"{% endif %}>Add history</a>
+  <a href="/admin/sources" {% if active_admin_page == "sources" %}aria-current="page"{% endif %}>Sources</a>
+</nav>

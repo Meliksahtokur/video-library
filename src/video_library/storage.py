@@ -207,6 +207,41 @@ class Storage:
                 (next_scheduled_at, playlist_id),
             )
 
+    def claim_due_sources(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        """Lock and return due managed sources for one enqueue-only timer pass."""
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        with self._conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, source_type::text, youtube_ref, sync_interval_hours
+                  FROM playlists
+                 WHERE active
+                   AND source_type <> 'link_list'
+                   AND (next_scheduled_at IS NULL OR next_scheduled_at <= now())
+                 ORDER BY next_scheduled_at NULLS FIRST, id
+                 FOR UPDATE SKIP LOCKED
+                 LIMIT %s
+                """,
+                (limit,),
+            )
+            return [dict(row) for row in cur.fetchall()]
+
+    def advance_source_schedule(self, playlist_id: int, *, interval_hours: int) -> None:
+        """Move a source's next due time forward after an enqueue attempt."""
+        if not 1 <= interval_hours <= 168:
+            raise ValueError("sync interval must be between 1 and 168 hours")
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE playlists
+                   SET next_scheduled_at = now() + make_interval(hours => %s),
+                       updated_at = now()
+                 WHERE id = %s
+                """,
+                (interval_hours, playlist_id),
+            )
+
     # -- append-only ingest history ----------------------------------------
 
     def create_submission(

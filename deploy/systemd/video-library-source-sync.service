@@ -1,0 +1,8 @@
+[Unit]
+Description=Queue due Video Library source scans
+After=postgresql.service
+
+[Service]
+Type=oneshot
+Environment=VIDEO_LIBRARY_DSN=postgresql:///video_library
+ExecStart=/home/USER/.local/bin/video-library source-sync-due

@@ -22,6 +22,7 @@ from video_library.reads import (
 from video_library.services import (
     SourceSyncInProgress,
     add_source,
+    enqueue_due_source_syncs,
     ingest_refs,
     normalize_channel_ref,
     rerun_source,
@@ -221,3 +222,25 @@ def test_failed_source_sync_is_visible_in_source_state_and_history(
     source = next(row for row in rows if row["id"] == source_id)
     assert source["last_error"] == "failing: network"
     assert source_sync_history(conn, source_id)[0]["error_class"] == "network"
+
+
+def test_due_source_timer_only_enqueues_and_advances_schedule(
+    storage: Storage, conn: psycopg.Connection
+) -> None:
+    source_id = add_source(storage, ref="PL_due_source", source_type=SourceType.PLAYLIST)
+    storage.set_source_schedule(source_id, None)
+
+    due, queued = enqueue_due_source_syncs(storage)
+    assert (due, queued) == (1, 1)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT next_scheduled_at > now() FROM playlists WHERE id = %s", (source_id,)
+        )
+        assert cur.fetchone() == (True,)
+        cur.execute(
+            "SELECT job_type, subject_id FROM jobs WHERE job_type = 'sync_source'"
+        )
+        assert cur.fetchone() == ("sync_source", source_id)
+
+    storage.set_source_schedule(source_id, None)
+    assert enqueue_due_source_syncs(storage) == (1, 0)

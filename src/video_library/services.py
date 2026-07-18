@@ -78,7 +78,11 @@ def normalize_channel_ref(ref: str) -> str:
     host = (parsed.hostname or "").lower().rstrip(".")
     if host in _YOUTUBE_HOSTS:
         path_parts = [unquote(part) for part in parsed.path.split("/") if part]
-        if len(path_parts) == 1 and _CHANNEL_HANDLE.fullmatch(path_parts[0]):
+        if (
+            path_parts
+            and _CHANNEL_HANDLE.fullmatch(path_parts[0])
+            and path_parts[1:] in ([], ["videos"], ["shorts"], ["streams"])
+        ):
             return path_parts[0].casefold()
         if len(path_parts) >= 2 and path_parts[0] == "channel":
             return uploads_playlist_ref(path_parts[1])
@@ -226,7 +230,7 @@ def normalize_managed_source(ref: str) -> tuple[SourceType, str]:
 
 
 def partition_ingest_refs(refs: Iterable[str]) -> tuple[list[str], list[str]]:
-    """Validate and split mixed video/playlist input before any database write."""
+    """Validate and split mixed video/managed-source input before any write."""
     video_refs: list[str] = []
     playlist_refs: list[str] = []
     for raw in refs:
@@ -234,15 +238,18 @@ def partition_ingest_refs(refs: Iterable[str]) -> tuple[list[str], list[str]]:
         if not ref or ref.startswith("#"):
             continue
         try:
-            playlist_refs.append(normalize_playlist_ref(ref))
+            normalize_managed_source(ref)
+            playlist_refs.append(ref)
             continue
         except SourceRefError:
             pass
         try:
-            video_refs.append(normalize_video_ref(ref))
+            normalize_video_ref(ref)
+            video_refs.append(ref)
         except SourceRefError as error:
             raise SourceRefError(
-                f"Could not recognize {ref!r}. Paste a YouTube video or public playlist URL/ID."
+                f"Could not recognize {ref!r}. Paste a YouTube video, public playlist, "
+                "or public channel URL/ID/handle."
             ) from error
     return video_refs, playlist_refs
 
@@ -409,6 +416,23 @@ def rerun_source(
         status=status,
     )
     return RerunRequest("source", playlist_id, submission_id, job_id is not None, status)
+
+
+def enqueue_due_source_syncs(storage: Storage, *, limit: int = 100) -> tuple[int, int]:
+    """Queue due source scans without performing provider or network work.
+
+    Returns ``(due, queued)``. An already-active job still advances the schedule
+    because the active worker is already satisfying this timer tick.
+    """
+    rows = storage.claim_due_sources(limit=limit)
+    queued = 0
+    for row in rows:
+        request = rerun_source(storage, int(row["id"]))
+        queued += request.queued
+        storage.advance_source_schedule(
+            int(row["id"]), interval_hours=int(row["sync_interval_hours"])
+        )
+    return len(rows), queued
 
 
 def enqueue_reenrich(storage: Storage, video_id: int) -> bool:

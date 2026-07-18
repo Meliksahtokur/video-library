@@ -1,0 +1,11 @@
+[Unit]
+Description=Queue recurring Video Library playlist/channel scans
+
+[Timer]
+OnBootSec=5m
+OnUnitActiveSec=12h
+Persistent=true
+Unit=video-library-source-sync.service
+
+[Install]
+WantedBy=timers.target

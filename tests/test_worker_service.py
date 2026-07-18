@@ -9,6 +9,17 @@ from pathlib import Path
 from video_library import worker_service
 
 
+def test_source_sync_timer_is_enqueue_only_and_persistent() -> None:
+    root = Path(__file__).resolve().parents[1] / "deploy" / "systemd"
+    service = (root / "video-library-source-sync.service").read_text("utf-8")
+    timer = (root / "video-library-source-sync.timer").read_text("utf-8")
+
+    assert "video-library source-sync-due" in service
+    assert "worker --loop" not in service
+    assert "OnUnitActiveSec=12h" in timer
+    assert "Persistent=true" in timer
+
+
 def test_worker_service_status_distinguishes_process_state(monkeypatch) -> None:
     output = """LoadState=loaded
 ActiveState=active

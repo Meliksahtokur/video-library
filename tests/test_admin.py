@@ -111,7 +111,7 @@ def test_ingest_queues_a_public_playlist_without_network_work_in_the_request(
     )
 
     assert response.status_code == 200
-    assert "Queued 1 playlist sync." in response.text
+    assert "Queued 1 source sync." in response.text
     assert _count(conn, "videos") == videos_before
     assert _count(conn, "playlists") == playlists_before + 1
     with conn.cursor() as cur:
@@ -133,7 +133,7 @@ def test_ingest_shows_a_visible_validation_error_without_writing(
 
     assert response.status_code == 200
     assert 'role="alert"' in response.text
-    assert "Paste a YouTube video or public playlist URL/ID." in response.text
+    assert "Paste a YouTube video, public playlist, or public channel URL/ID/handle." in response.text
     assert (_count(conn, "videos"), _count(conn, "playlists"), _count(conn, "jobs")) == before
 
 
@@ -326,12 +326,68 @@ def test_admin_dashboard_is_separate_and_uses_only_local_assets(
     assert 'data-expandable="fetch_transcript-jobs"' in dashboard.text
     assert 'data-expandable="throughput-chart"' in dashboard.text
     assert "cdn" not in dashboard.text.lower()
+    assert 'href="/admin/history"' in dashboard.text
+    assert 'href="/admin/sources"' in dashboard.text
 
     public = admin_client.get("/")
     assert public.status_code == 200
     assert 'href="/admin">Admin panel</a>' in public.text
     assert "/static/admin/admin.js" not in public.text
     assert "/static/admin/chart.min.js" not in public.text
+
+
+def test_admin_history_preserves_raw_url_searches_and_reruns(
+    admin_client: TestClient, conn: psycopg.Connection[Any]
+) -> None:
+    raw = "https://youtu.be/aaaaaaaaaaa?feature=shared"
+    assert admin_client.post("/admin/ingest", data={"refs": raw}).status_code == 200
+
+    history = admin_client.get("/admin/history", params={"q": "aaaaaaaaaaa"})
+    assert history.status_code == 200
+    assert raw in history.text
+    assert "https://www.youtube.com/watch?v=aaaaaaaaaaa" in history.text
+    assert "Run again" in history.text
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT s.id, i.video_id
+              FROM ingest_submissions s
+              JOIN ingest_submission_items i ON i.submission_id = s.id
+             WHERE s.raw_input = %s
+            """,
+            (raw,),
+        )
+        submission_id, video_id = cur.fetchone()
+    rerun = admin_client.post(
+        f"/admin/history/{submission_id}/videos/{video_id}/rerun"
+    )
+    assert rerun.status_code == 200
+    assert "Video rerun: already active." in rerun.text
+
+
+def test_admin_channel_source_is_managed_and_sync_now_is_enqueue_only(
+    admin_client: TestClient, conn: psycopg.Connection[Any]
+) -> None:
+    response = admin_client.post(
+        "/admin/ingest",
+        data={"refs": "https://www.youtube.com/@Video_Library/videos"},
+    )
+    assert response.status_code == 200
+    assert "Queued 1 source sync." in response.text
+
+    sources = admin_client.get("/admin/sources", params={"q": "video_library"})
+    assert sources.status_code == 200
+    assert "https://www.youtube.com/@video_library/videos" in sources.text
+    assert "Sync now" in sources.text
+    assert "every 12 hours" in sources.text
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM playlists WHERE youtube_ref = '@video_library'")
+        source_id = cur.fetchone()[0]
+    sync = admin_client.post(f"/admin/sources/{source_id}/sync")
+    assert sync.status_code == 200
+    assert "Sync request: already active." in sync.text
 
 
 def test_non_loopback_origin_and_host_are_forbidden(

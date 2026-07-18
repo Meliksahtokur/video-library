@@ -59,20 +59,56 @@ def test_job_table_stays_stable_while_it_is_being_inspected(admin_page: Page) ->
 def test_pasted_youtube_url_is_enqueued_and_invalid_url_shows_an_error(
     admin_page: Page,
 ) -> None:
-    refs = admin_page.get_by_label("One YouTube video or public playlist URL/ID per line")
+    refs = admin_page.get_by_label(
+        "One YouTube video, public playlist, or channel URL/ID per line"
+    )
     refs.fill("https://www.youtube.com/watch?si=shared&v=aaaaaaaaaaa")
     admin_page.get_by_role("button", name="Add and enqueue").click()
     expect(admin_page.get_by_role("status").filter(has_text="Ingested 1: 1 new")).to_be_visible()
 
     refs.fill("https://youtube.com/playlist?list=PLaVnBFBK4PI4&si=tracking")
     admin_page.get_by_role("button", name="Add and enqueue").click()
-    expect(admin_page.get_by_role("status").filter(has_text="Queued 1 playlist sync")).to_be_visible()
+    expect(admin_page.get_by_role("status").filter(has_text="Queued 1 source sync")).to_be_visible()
 
     refs.fill("https://example.com/not-youtube")
     admin_page.get_by_role("button", name="Add and enqueue").click()
     expect(admin_page.get_by_role("alert")).to_contain_text(
-        "Paste a YouTube video or public playlist URL/ID."
+        "Paste a YouTube video, public playlist, or public channel URL/ID/handle."
     )
+
+
+def test_history_and_sources_are_searchable_and_rerunnable(
+    page: Page, e2e_base_url: str
+) -> None:
+    page.goto(f"{e2e_base_url}/admin", wait_until="domcontentloaded")
+    refs = page.get_by_label(
+        "One YouTube video, public playlist, or channel URL/ID per line"
+    )
+    raw_video = "https://youtu.be/zzzzzzzzzzz?feature=shared"
+    refs.fill(raw_video)
+    page.get_by_role("button", name="Add and enqueue").click()
+    expect(page.get_by_role("status").filter(has_text="Ingested 1: 1 new")).to_be_visible()
+
+    refs.fill("https://www.youtube.com/@e2e_source/videos")
+    page.get_by_role("button", name="Add and enqueue").click()
+    expect(page.get_by_role("status").filter(has_text="Queued 1 source sync")).to_be_visible()
+
+    page.get_by_role("link", name="Add history").click()
+    expect(page.get_by_role("heading", name="Add history")).to_be_visible()
+    page.get_by_label("Search URL, title, video/source ID, or status").fill("zzzzzzzzzzz")
+    page.get_by_role("button", name="Search").click()
+    expect(page.get_by_role("heading", name=raw_video, exact=True)).to_be_visible()
+    page.get_by_text("Resolved targets (1)", exact=True).click()
+    page.get_by_role("button", name="Run again").click()
+    expect(page.get_by_role("status")).to_contain_text("Video rerun: already active")
+
+    page.get_by_role("link", name="Sources").click()
+    expect(page.get_by_role("heading", name="Sources")).to_be_visible()
+    page.get_by_label("Search title or YouTube source reference").fill("e2e_source")
+    page.get_by_role("button", name="Search").click()
+    expect(page.get_by_text("https://www.youtube.com/@e2e_source/videos", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Sync now").click()
+    expect(page.get_by_role("status")).to_contain_text("Sync request: already active")
 
 
 def test_queue_polling_resumes_as_soon_as_inspection_closes(admin_page: Page) -> None:
