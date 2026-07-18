@@ -81,9 +81,12 @@ Done: `ingest --file`, both transcript adapters behind `TranscriptProvider`, the
 transcript worker with jittered pacing and a circuit breaker, and the enrichment
 worker (see ADR-0008 for what one enrichment call produces).
 
-Not done: `sync --once` — playlist/channel discovery. Until it exists, videos
-enter by link list only, so "watch this channel and pick up new videos" does not
-work yet. The RSS + cron trigger of ADR-0007 sits behind that.
+Public playlist discovery is available from the control panel: it queues a
+restartable `sync_source` job and the daemon enumerates metadata through
+`yt-dlp --flat-playlist` without downloading media. Still not done: the explicit
+`sync --once` CLI/timer rescan and channel URL discovery. Until those exist,
+"watch this channel and pick up new videos" does not work automatically. The RSS
++ cron trigger of ADR-0007 sits behind that.
 
 What the first live run taught, none of which the fake providers could have:
 

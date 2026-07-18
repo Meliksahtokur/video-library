@@ -26,6 +26,7 @@ from video_library.adapters.codex import (
 from video_library.adapters.youtube_api import YouTubeTranscriptApiProvider
 from video_library.adapters.youtube_metadata import OEmbedMetadataProvider
 from video_library.adapters.yt_dlp import YtDlpSubtitleProvider
+from video_library.adapters.yt_dlp_discovery import YtDlpDiscoveryProvider
 from video_library.models import SourceType
 from video_library.services import SourceRefError, add_source, ingest_refs
 from video_library.storage import Storage
@@ -210,6 +211,7 @@ def _run(args: argparse.Namespace) -> int:
                     providers=providers,
                     llm=llm,
                     metadata_provider=metadata_provider,
+                    discovery_provider=YtDlpDiscoveryProvider(),
                     worker_id=worker_id,
                     poll_interval=args.poll_interval,
                     sleep=stop_event.wait,

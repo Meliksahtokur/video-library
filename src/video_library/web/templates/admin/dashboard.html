@@ -13,7 +13,7 @@
     <div>
       <p class="eyebrow">Operate + observe</p>
       <h1>Control panel</h1>
-      <p class="lede">Queue work here. The supervised daemon performs every network and LLM task.</p>
+      <p class="lede">Queue videos or public playlists here. The supervised daemon performs every network and LLM task.</p>
     </div>
     <a class="viewer-link" href="/">Open read viewer</a>
   </header>
@@ -23,7 +23,7 @@
       <p class="panel-kicker">Ingest</p>
       <h2 id="actions-heading">Add videos</h2>
       <form hx-post="/admin/ingest" hx-target="#queue-panel" hx-swap="outerHTML">
-        <label for="refs">One YouTube URL or ID per line</label>
+        <label for="refs">One YouTube video or public playlist URL/ID per line</label>
         <textarea id="refs" name="refs" rows="6" required></textarea>
         <button type="submit">Add and enqueue</button>
       </form>

@@ -31,7 +31,9 @@ from video_library.models import (
 )
 
 DEFAULT_LEASE = timedelta(minutes=15)
-ADMIN_JOB_TYPES = frozenset({"fetch_transcript", "fetch_metadata", "enrich_video"})
+ADMIN_JOB_TYPES = frozenset(
+    {"sync_source", "fetch_transcript", "fetch_metadata", "enrich_video"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +139,12 @@ class Storage:
             row = cur.fetchone()
             assert row is not None
             return row[0]
+
+    def playlist_ref(self, playlist_id: int) -> str | None:
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT youtube_ref FROM playlists WHERE id = %s", (playlist_id,))
+            row = cur.fetchone()
+            return None if row is None else row[0]
 
     # -- videos and membership ---------------------------------------------
 

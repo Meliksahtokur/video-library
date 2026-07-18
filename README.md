@@ -30,9 +30,12 @@ abstract — that a reader can study from without watching (ADR-0010). Topic
 candidates are gathered for taxonomy induction; freezing taxonomy v1 is the next
 step. 110 tests run against a real PostgreSQL.
 
-The local, read-only browser viewer is available through `video-library serve`.
-It provides server-rendered browsing, search, facet filters, timestamped detail
-pages, and the matching JSON read API without exposing a public network interface.
+The local browser includes a read viewer and a separate control panel. Public
+playlist URLs pasted into the control panel are discovered by the supervised
+daemon through metadata-only `yt-dlp --flat-playlist`; no media is downloaded.
+The viewer provides server-rendered browsing, search, facet filters, timestamped
+detail pages, and the matching JSON read API without exposing a public network
+interface.
 
 Canonical product and technical scope live in [SPEC.md](SPEC.md).
 

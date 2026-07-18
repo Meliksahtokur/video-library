@@ -30,10 +30,18 @@ from video_library.models import (
     TranscriptStatus,
     VideoState,
 )
-from video_library.protocols import LlmProvider, MetadataProvider, TranscriptProvider
+from video_library.protocols import (
+    DiscoveryError,
+    DiscoveryProvider,
+    LlmProvider,
+    MetadataProvider,
+    TranscriptProvider,
+)
+from video_library.services import sync_source
 from video_library.storage import Job, Storage
 
 FETCH_METADATA = "fetch_metadata"
+SYNC_SOURCE = "sync_source"
 
 PACING_MIN_SECONDS = 4.0
 PACING_MAX_SECONDS = 8.0
@@ -458,6 +466,85 @@ def run_metadata_worker(
     return report
 
 
+def process_source_sync_job(
+    storage: Storage,
+    job: Job,
+    provider: DiscoveryProvider,
+    *,
+    report: WorkerReport,
+) -> bool:
+    """Discover one playlist and enqueue only videos new to the library."""
+    playlist_ref = storage.playlist_ref(job.subject_id)
+    if playlist_ref is None:
+        storage.fail(job.id, error_class=ErrorClass.UNKNOWN, error_summary="playlist row missing")
+        report.failed += 1
+        return True
+
+    try:
+        sync_report = sync_source(
+            storage,
+            provider,
+            playlist_id=job.subject_id,
+            playlist_ref=playlist_ref,
+        )
+    except DiscoveryError as error:
+        if error.error_class in BLOCKING_ERRORS:
+            storage.defer(
+                job.id,
+                retry_in=BLOCK_COOLDOWN,
+                error_class=error.error_class,
+                error_summary=str(error),
+            )
+            also_deferred = storage.defer_queue(
+                job_type=job.job_type,
+                retry_in=BLOCK_COOLDOWN,
+                error_class=error.error_class,
+                exclude_job_id=job.id,
+            )
+            report.deferred += 1 + also_deferred
+            report.circuit_opened_on = error.error_class
+            return False
+
+        retryable = error.error_class in {ErrorClass.NETWORK, ErrorClass.UNKNOWN}
+        state = storage.fail(
+            job.id,
+            error_class=error.error_class,
+            error_summary=str(error),
+            retry_in=RETRY_BACKOFF if retryable else None,
+        )
+        report.errors[error.error_class.value] = (
+            report.errors.get(error.error_class.value, 0) + 1
+        )
+        if state.value == "failed":
+            report.failed += 1
+        return True
+
+    storage.complete(job.id)
+    report.stored += sync_report.seen
+    return True
+
+
+def run_source_sync_worker(
+    storage: Storage,
+    provider: DiscoveryProvider,
+    *,
+    max_jobs: int,
+    owner: str = "worker-1",
+    commit: Callable[[], None] = lambda: None,
+) -> WorkerReport:
+    report = WorkerReport()
+    for _ in range(max_jobs):
+        job = storage.claim(job_type=SYNC_SOURCE, owner=owner)
+        if job is None:
+            break
+        report.claimed += 1
+        keep_going = process_source_sync_job(storage, job, provider, report=report)
+        commit()
+        if not keep_going:
+            break
+    return report
+
+
 def _stop_requested(stop: Callable[[], bool] | object | None) -> bool:
     if stop is None:
         return False
@@ -499,6 +586,7 @@ def run_daemon(
     metadata_provider: MetadataProvider,
     worker_id: str,
     poll_interval: float,
+    discovery_provider: DiscoveryProvider | None = None,
     jitter: Callable[[float, float], float] = random.uniform,
     sleep: Callable[[float], object] = time.sleep,
     stop: Callable[[], bool] | object | None = None,
@@ -531,12 +619,17 @@ def run_daemon(
         provider_work_since_pace = False
         stopped_between_jobs = False
 
-        for queue in ("transcript", "metadata", "enrichment"):
+        queues = (
+            ("sync_source", "transcript", "metadata", "enrichment")
+            if discovery_provider is not None
+            else ("transcript", "metadata", "enrichment")
+        )
+        for queue in queues:
             if _stop_requested(stop):
                 stopped_between_jobs = True
                 break
 
-            if queue in {"transcript", "metadata"} and provider_work_since_pace:
+            if queue in {"sync_source", "transcript", "metadata"} and provider_work_since_pace:
                 heartbeat(note="pacing")
                 _sleep_with_heartbeats(
                     storage,
@@ -559,7 +652,16 @@ def run_daemon(
                 stopped_between_jobs = True
                 break
 
-            if queue == "transcript":
+            if queue == "sync_source":
+                assert discovery_provider is not None
+                report = run_source_sync_worker(
+                    storage,
+                    discovery_provider,
+                    max_jobs=DAEMON_JOBS_PER_QUEUE,
+                    owner=worker_id,
+                    commit=storage.commit,
+                )
+            elif queue == "transcript":
                 report = run_transcript_worker(
                     storage,
                     providers,
@@ -590,7 +692,7 @@ def run_daemon(
                 )
 
             claimed += report.claimed
-            if queue in {"transcript", "metadata"} and report.claimed:
+            if queue in {"sync_source", "transcript", "metadata"} and report.claimed:
                 provider_work_since_pace = True
             if report.claimed:
                 note = "blocked" if getattr(report, "blocked", False) else "processed"

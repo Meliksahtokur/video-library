@@ -98,7 +98,7 @@ def test_ingest_enqueues_both_cheap_jobs_and_is_idempotent(
         assert cur.fetchall() == [("fetch_metadata", 2), ("fetch_transcript", 2)]
 
 
-def test_ingest_shows_a_visible_validation_error_without_writing(
+def test_ingest_queues_a_public_playlist_without_network_work_in_the_request(
     admin_client: TestClient, conn: psycopg.Connection[Any]
 ) -> None:
     videos_before = _count(conn, "videos")
@@ -106,14 +106,34 @@ def test_ingest_shows_a_visible_validation_error_without_writing(
 
     response = admin_client.post(
         "/admin/ingest",
-        data={"refs": "https://www.youtube.com/playlist?list=PL-not-a-video"},
+        data={"refs": "https://youtube.com/playlist?list=PLaVnBFBK4PI4&si=tracking"},
+    )
+
+    assert response.status_code == 200
+    assert "Queued 1 playlist sync." in response.text
+    assert _count(conn, "videos") == videos_before
+    assert _count(conn, "playlists") == playlists_before + 1
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT job_type, subject_type, state::text FROM jobs WHERE job_type = 'sync_source'"
+        )
+        assert cur.fetchone() == ("sync_source", "playlist", "pending")
+
+
+def test_ingest_shows_a_visible_validation_error_without_writing(
+    admin_client: TestClient, conn: psycopg.Connection[Any]
+) -> None:
+    before = (_count(conn, "videos"), _count(conn, "playlists"), _count(conn, "jobs"))
+
+    response = admin_client.post(
+        "/admin/ingest",
+        data={"refs": "https://example.com/not-youtube"},
     )
 
     assert response.status_code == 200
     assert 'role="alert"' in response.text
-    assert "Playlist and channel URLs are not supported here." in response.text
-    assert _count(conn, "videos") == videos_before
-    assert _count(conn, "playlists") == playlists_before
+    assert "Paste a YouTube video or public playlist URL/ID." in response.text
+    assert (_count(conn, "videos"), _count(conn, "playlists"), _count(conn, "jobs")) == before
 
 
 def test_reenrich_uses_latest_hash_once_and_never_executes_it(
@@ -280,6 +300,7 @@ def test_queue_metrics_has_chart_ready_shape(
     assert len(metrics["throughput"]) == 12
     assert len(metrics["token_spend"]) == 12
     assert set(metrics["queue_depth"]) == {
+        "sync_source",
         "fetch_transcript",
         "fetch_metadata",
         "enrich_video",

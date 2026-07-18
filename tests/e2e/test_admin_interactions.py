@@ -59,15 +59,19 @@ def test_job_table_stays_stable_while_it_is_being_inspected(admin_page: Page) ->
 def test_pasted_youtube_url_is_enqueued_and_invalid_url_shows_an_error(
     admin_page: Page,
 ) -> None:
-    refs = admin_page.get_by_label("One YouTube URL or ID per line")
+    refs = admin_page.get_by_label("One YouTube video or public playlist URL/ID per line")
     refs.fill("https://www.youtube.com/watch?si=shared&v=aaaaaaaaaaa")
     admin_page.get_by_role("button", name="Add and enqueue").click()
     expect(admin_page.get_by_role("status").filter(has_text="Ingested 1: 1 new")).to_be_visible()
 
-    refs.fill("https://www.youtube.com/playlist?list=PL-not-a-video")
+    refs.fill("https://youtube.com/playlist?list=PLaVnBFBK4PI4&si=tracking")
+    admin_page.get_by_role("button", name="Add and enqueue").click()
+    expect(admin_page.get_by_role("status").filter(has_text="Queued 1 playlist sync")).to_be_visible()
+
+    refs.fill("https://example.com/not-youtube")
     admin_page.get_by_role("button", name="Add and enqueue").click()
     expect(admin_page.get_by_role("alert")).to_contain_text(
-        "Playlist and channel URLs are not supported here."
+        "Paste a YouTube video or public playlist URL/ID."
     )
 
 

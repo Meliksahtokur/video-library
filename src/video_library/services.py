@@ -23,7 +23,9 @@ from video_library.storage import Storage
 FETCH_TRANSCRIPT = "fetch_transcript"
 FETCH_METADATA = "fetch_metadata"
 ENRICH_VIDEO = "enrich_video"
+SYNC_SOURCE = "sync_source"
 SUBJECT_VIDEO = "video"
+SUBJECT_PLAYLIST = "playlist"
 
 _CHANNEL_ID = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 _UPLOADS_ID = re.compile(r"^UU[A-Za-z0-9_-]{22}$")
@@ -100,6 +102,7 @@ _YOUTUBE_HOSTS = {
     "www.youtube-nocookie.com",
 }
 _SHORT_YOUTUBE_HOSTS = {"youtu.be", "www.youtu.be"}
+_PLAYLIST_ID = re.compile(r"^(?:PL|UU|LL|RD|OLAK5uy_)[A-Za-z0-9_-]{8,}$")
 
 LINK_LIST_REF = "link_list:default"
 
@@ -144,6 +147,56 @@ def normalize_video_ref(ref: str) -> str:
         "(watch, youtu.be, Shorts, Live, or embed) or its 11-character video ID. "
         "Playlist and channel URLs are not supported here."
     )
+
+
+def normalize_playlist_ref(ref: str) -> str:
+    """Accept a public YouTube playlist URL or its playlist ID."""
+    ref = ref.strip().removeprefix("<").removesuffix(">")
+    if _PLAYLIST_ID.fullmatch(ref):
+        return ref
+
+    candidate = ref if "://" in ref else f"https://{ref}"
+    parsed = urlsplit(candidate)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if host in _YOUTUBE_HOSTS:
+        playlist_ref = parse_qs(parsed.query).get("list", [None])[0]
+        if playlist_ref and _PLAYLIST_ID.fullmatch(playlist_ref):
+            return playlist_ref
+    raise SourceRefError(f"Could not recognize {ref!r} as a public YouTube playlist URL or ID.")
+
+
+def partition_ingest_refs(refs: Iterable[str]) -> tuple[list[str], list[str]]:
+    """Validate and split mixed video/playlist input before any database write."""
+    video_refs: list[str] = []
+    playlist_refs: list[str] = []
+    for raw in refs:
+        ref = raw.strip()
+        if not ref or ref.startswith("#"):
+            continue
+        try:
+            playlist_refs.append(normalize_playlist_ref(ref))
+            continue
+        except SourceRefError:
+            pass
+        try:
+            video_refs.append(normalize_video_ref(ref))
+        except SourceRefError as error:
+            raise SourceRefError(
+                f"Could not recognize {ref!r}. Paste a YouTube video or public playlist URL/ID."
+            ) from error
+    return video_refs, playlist_refs
+
+
+def queue_source_sync(storage: Storage, playlist_ref: str) -> tuple[int, bool]:
+    """Register a playlist and enqueue restartable discovery for the daemon."""
+    normalized = normalize_playlist_ref(playlist_ref)
+    playlist_id = add_source(storage, ref=normalized, source_type=SourceType.PLAYLIST)
+    job_id = storage.enqueue(
+        job_type=SYNC_SOURCE,
+        subject_type=SUBJECT_PLAYLIST,
+        subject_id=playlist_id,
+    )
+    return playlist_id, job_id is not None
 
 
 def ingest_refs(storage: Storage, refs: Iterable[str], *, source_ref: str = LINK_LIST_REF) -> SyncReport:

@@ -23,6 +23,8 @@ from video_library.services import (
     ingest_refs,
     ingest_video,
     normalize_video_ref,
+    normalize_playlist_ref,
+    partition_ingest_refs,
 )
 from video_library.storage import Storage
 from video_library.worker import (
@@ -508,3 +510,25 @@ def test_normalize_video_ref_handles_the_url_shapes() -> None:
 def test_normalize_video_ref_rejects_non_youtube_urls_with_a_video_parameter() -> None:
     with pytest.raises(SourceRefError, match="individual YouTube video URL"):
         normalize_video_ref("https://example.com/watch?v=aaaaaaaaaaa")
+
+
+def test_playlist_urls_and_ids_are_normalized_for_source_sync() -> None:
+    playlist_id = "PLaVnBFBK4PI4"
+    assert normalize_playlist_ref(playlist_id) == playlist_id
+    assert (
+        normalize_playlist_ref(
+            f"https://youtube.com/playlist?list={playlist_id}&si=tracking"
+        )
+        == playlist_id
+    )
+
+
+def test_mixed_admin_refs_are_validated_and_partitioned() -> None:
+    videos, playlists = partition_ingest_refs(
+        [
+            "https://youtu.be/aaaaaaaaaaa",
+            "https://youtube.com/playlist?list=PLaVnBFBK4PI4",
+        ]
+    )
+    assert videos == ["aaaaaaaaaaa"]
+    assert playlists == ["PLaVnBFBK4PI4"]

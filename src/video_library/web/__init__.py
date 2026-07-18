@@ -32,6 +32,8 @@ from video_library.services import (
     enqueue_metadata_backfill,
     enqueue_reenrich,
     ingest_refs,
+    partition_ingest_refs,
+    queue_source_sync,
 )
 from video_library.storage import Storage
 from video_library.worker_service import (
@@ -326,7 +328,7 @@ def create_app(dsn: str | None = None) -> FastAPI:
         require_loopback(request, check_origin=True)
         refs = await _form_field(request, "refs")
         try:
-            report = ingest_refs(Storage(conn), refs.splitlines())
+            video_refs, playlist_refs = partition_ingest_refs(refs.splitlines())
         except ValueError as error:
             return queue_fragment(
                 request,
@@ -334,10 +336,32 @@ def create_app(dsn: str | None = None) -> FastAPI:
                 message=str(error),
                 message_is_error=True,
             )
-        message = (
-            f"Ingested {report.seen}: {report.new} new, "
-            f"{report.already_present} already present."
-        )
+        storage = Storage(conn)
+        messages: list[str] = []
+        if video_refs:
+            report = ingest_refs(storage, video_refs)
+            messages.append(
+                f"Ingested {report.seen}: {report.new} new, "
+                f"{report.already_present} already present."
+            )
+        if playlist_refs:
+            queued = sum(
+                queue_source_sync(storage, playlist_ref)[1]
+                for playlist_ref in dict.fromkeys(playlist_refs)
+            )
+            already_queued = len(set(playlist_refs)) - queued
+            messages.append(
+                f"Queued {queued} playlist sync"
+                f"{f'; {already_queued} already queued' if already_queued else ''}."
+            )
+        if not messages:
+            return queue_fragment(
+                request,
+                conn,
+                message="Paste at least one YouTube video or public playlist URL/ID.",
+                message_is_error=True,
+            )
+        message = " ".join(messages)
         return queue_fragment(request, conn, message=message)
 
     @app.post("/admin/videos/{video_id}/reenrich", response_class=HTMLResponse)

@@ -123,10 +123,12 @@
                 <td>{% if job.running_for_seconds is not none %}{{ job.running_for_seconds }}s running{% else %}{{ job.retry_at }}{% endif %}</td>
                 <td>{{ job.error_class or "—" }}{% if job.error_summary %}: {{ job.error_summary }}{% endif %}</td>
                 <td>
+                  {% if job.subject_type == "video" %}
                   <form hx-post="/admin/videos/{{ job.subject_id }}/reenrich"
                         hx-target="#queue-panel" hx-swap="outerHTML">
                     <button type="submit" class="text-button">Re-enrich</button>
                   </form>
+                  {% else %}—{% endif %}
                 </td>
               </tr>
             {% endfor %}

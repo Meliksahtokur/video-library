@@ -9,7 +9,15 @@ from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable
 
-from video_library.models import DiscoveryPage, MetadataResult, TranscriptResult
+from video_library.models import DiscoveryPage, ErrorClass, MetadataResult, TranscriptResult
+
+
+class DiscoveryError(RuntimeError):
+    """A discovery provider failed with a core error classification."""
+
+    def __init__(self, provider: str, error_class: ErrorClass) -> None:
+        super().__init__(f"{provider}: {error_class.value}")
+        self.error_class = error_class
 
 
 @runtime_checkable

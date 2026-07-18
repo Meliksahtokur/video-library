@@ -28,7 +28,7 @@ HEARTBEAT_STALE_AFTER = timedelta(seconds=90)
 METRICS_WINDOW = timedelta(minutes=60)
 METRICS_BUCKET_MINUTES = 5
 
-QUEUE_ORDER = ("fetch_transcript", "fetch_metadata", "enrich_video")
+QUEUE_ORDER = ("sync_source", "fetch_transcript", "fetch_metadata", "enrich_video")
 JOB_STATES = tuple(state.value for state in JobState)
 
 _LATEST_SUMMARIES = """
