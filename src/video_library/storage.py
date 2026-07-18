@@ -146,6 +146,141 @@ class Storage:
             row = cur.fetchone()
             return None if row is None else row[0]
 
+    def source_row(self, playlist_id: int) -> dict[str, Any] | None:
+        """Return one managed-source row without making network calls."""
+        with self._conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT * FROM playlists WHERE id = %s", (playlist_id,))
+            return cur.fetchone()
+
+    def try_lock_source_sync(self, playlist_id: int) -> bool:
+        """Acquire a transaction-scoped per-source sync lock without waiting.
+
+        The active-job index prevents duplicate queued work; this lock protects
+        direct/on-demand callers too. It is deliberately transaction scoped, so
+        a crashed worker releases it with its database connection.
+        """
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT pg_try_advisory_xact_lock(%s)", (playlist_id,))
+            row = cur.fetchone()
+            assert row is not None
+            return bool(row[0])
+
+    def record_source_attempt(self, playlist_id: int) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE playlists
+                   SET last_attempt_at = now(), last_error = NULL, updated_at = now()
+                 WHERE id = %s
+                """,
+                (playlist_id,),
+            )
+
+    def record_source_success(self, playlist_id: int) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE playlists
+                   SET last_success_at = now(), last_error = NULL,
+                       last_synced_at = now(), updated_at = now()
+                 WHERE id = %s
+                """,
+                (playlist_id,),
+            )
+
+    def record_source_failure(self, playlist_id: int, error_summary: str) -> None:
+        """Persist concise source operational state; callers retain full logs elsewhere."""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE playlists
+                   SET last_attempt_at = now(), last_error = %s, updated_at = now()
+                 WHERE id = %s
+                """,
+                (error_summary[:500], playlist_id),
+            )
+
+    def set_source_schedule(self, playlist_id: int, next_scheduled_at: datetime | None) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "UPDATE playlists SET next_scheduled_at = %s, updated_at = now() WHERE id = %s",
+                (next_scheduled_at, playlist_id),
+            )
+
+    # -- append-only ingest history ----------------------------------------
+
+    def create_submission(
+        self,
+        *,
+        raw_input: str,
+        input_kind: str,
+        status: str,
+        canonical_url: str | None = None,
+        failure_summary: str | None = None,
+        rerun_of_id: int | None = None,
+        is_legacy: bool = False,
+    ) -> int:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO ingest_submissions (
+                    raw_input, input_kind, canonical_url, status, failure_summary,
+                    rerun_of_id, is_legacy
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    raw_input,
+                    input_kind,
+                    canonical_url,
+                    status,
+                    failure_summary[:500] if failure_summary else None,
+                    rerun_of_id,
+                    is_legacy,
+                ),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            return row[0]
+
+    def record_submission_item(
+        self,
+        *,
+        submission_id: int,
+        raw_item_ref: str,
+        input_kind: str,
+        status: str,
+        canonical_url: str | None = None,
+        video_id: int | None = None,
+        playlist_id: int | None = None,
+        failure_summary: str | None = None,
+    ) -> int:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO ingest_submission_items (
+                    submission_id, raw_item_ref, input_kind, canonical_url,
+                    video_id, playlist_id, status, failure_summary
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    submission_id,
+                    raw_item_ref,
+                    input_kind,
+                    canonical_url,
+                    video_id,
+                    playlist_id,
+                    status,
+                    failure_summary[:500] if failure_summary else None,
+                ),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            return row[0]
+
     # -- videos and membership ---------------------------------------------
 
     def upsert_video(self, video: DiscoveredVideo) -> tuple[int, bool]:

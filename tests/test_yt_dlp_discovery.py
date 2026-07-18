@@ -10,6 +10,7 @@ import pytest
 from video_library.adapters.yt_dlp_discovery import (
     build_command,
     parse_playlist,
+    source_url,
 )
 from video_library.models import ErrorClass
 from video_library.protocols import DiscoveryError
@@ -21,6 +22,10 @@ def test_discovery_command_is_flat_and_never_downloads_media() -> None:
     assert "--skip-download" in command
     assert "--dump-single-json" in command
     assert "--retries" in command and command[command.index("--retries") + 1] == "0"
+
+
+def test_channel_handle_uses_its_public_videos_url() -> None:
+    assert source_url("@video_library") == "https://www.youtube.com/@video_library/videos"
 
 
 def test_playlist_json_becomes_discovered_videos() -> None:

@@ -285,6 +285,174 @@ def queue_metrics(conn: psycopg.Connection[Any]) -> dict[str, Any]:
     }
 
 
+def list_ingest_history(
+    conn: psycopg.Connection[Any],
+    *,
+    q: str | None = None,
+    status: str | None = None,
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    """Newest-first, paginated immutable Add Videos history.
+
+    Searches the original and canonical references plus resolved title/video and
+    source identities. The query is read-only: displaying history never queues
+    a retry or invokes a provider.
+    """
+    if not 1 <= limit <= MAX_LIMIT:
+        raise ValueError(f"limit must be between 1 and {MAX_LIMIT}")
+    if offset < 0:
+        raise ValueError("offset must be non-negative")
+    conditions: list[str] = []
+    params: list[Any] = []
+    if status:
+        conditions.append(
+            "(s.status = %s OR EXISTS (SELECT 1 FROM ingest_submission_items si "
+            "WHERE si.submission_id = s.id AND si.status = %s))"
+        )
+        params.extend((status, status))
+    if query := q.strip() if q else "":
+        pattern = f"%{query}%"
+        conditions.append(
+            "(s.raw_input ILIKE %s OR s.canonical_url ILIKE %s OR EXISTS ("
+            "SELECT 1 FROM ingest_submission_items si "
+            "LEFT JOIN videos v ON v.id = si.video_id "
+            "LEFT JOIN playlists p ON p.id = si.playlist_id "
+            "WHERE si.submission_id = s.id AND ("
+            "si.raw_item_ref ILIKE %s OR si.canonical_url ILIKE %s "
+            "OR v.title ILIKE %s OR v.youtube_video_id ILIKE %s "
+            "OR p.youtube_ref ILIKE %s OR si.playlist_id::text = %s "
+            "OR si.video_id::text = %s OR si.status ILIKE %s)))"
+        )
+        params.extend((pattern, pattern, pattern, pattern, pattern, pattern, pattern, query, query, pattern))
+    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            f"""
+            SELECT s.id, s.raw_input, s.input_kind, s.canonical_url, s.status,
+                   s.failure_summary, s.rerun_of_id, s.is_legacy, s.created_at,
+                   count(si.id)::integer AS item_count
+              FROM ingest_submissions s
+              LEFT JOIN ingest_submission_items si ON si.submission_id = s.id
+              {where}
+             GROUP BY s.id
+             ORDER BY s.created_at DESC, s.id DESC
+             LIMIT %s OFFSET %s
+            """,
+            (*params, limit, offset),
+        )
+        return [dict(row) for row in cur.fetchall()]
+
+
+def get_ingest_submission(
+    conn: psycopg.Connection[Any], submission_id: int
+) -> dict[str, Any] | None:
+    """Return one history event and its resolved items, in creation order."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT * FROM ingest_submissions WHERE id = %s", (submission_id,))
+        submission = cur.fetchone()
+        if submission is None:
+            return None
+        cur.execute(
+            """
+            SELECT si.*, v.youtube_video_id, v.title AS video_title,
+                   p.youtube_ref AS source_ref, p.title AS source_title
+              FROM ingest_submission_items si
+              LEFT JOIN videos v ON v.id = si.video_id
+              LEFT JOIN playlists p ON p.id = si.playlist_id
+             WHERE si.submission_id = %s
+             ORDER BY si.created_at, si.id
+            """,
+            (submission_id,),
+        )
+        result = dict(submission)
+        result["items"] = [dict(row) for row in cur.fetchall()]
+        return result
+
+
+def list_sources(
+    conn: psycopg.Connection[Any],
+    *,
+    q: str | None = None,
+    source_type: str | None = None,
+    active: bool | None = None,
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    """Read managed sources with operational state and their latest sync counts."""
+    if not 1 <= limit <= MAX_LIMIT:
+        raise ValueError(f"limit must be between 1 and {MAX_LIMIT}")
+    if offset < 0:
+        raise ValueError("offset must be non-negative")
+    conditions = ["p.source_type <> 'link_list'"]
+    params: list[Any] = []
+    if source_type:
+        conditions.append("p.source_type = %s")
+        params.append(source_type)
+    if active is not None:
+        conditions.append("p.active = %s")
+        params.append(active)
+    if query := q.strip() if q else "":
+        conditions.append("(p.youtube_ref ILIKE %s OR p.title ILIKE %s)")
+        params.extend((f"%{query}%", f"%{query}%"))
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            f"""
+            SELECT p.id, p.source_type::text, p.youtube_ref, p.title, p.active,
+                   p.last_attempt_at, p.last_success_at, p.last_error,
+                   p.next_scheduled_at, p.last_synced_at,
+                   latest.finished_at AS latest_sync_at,
+                   latest.seen_count AS latest_seen,
+                   latest.new_count AS latest_new,
+                   latest.already_present_count AS latest_already_present,
+                   latest.removed_count AS latest_removed,
+                   latest.error_class AS latest_error_class,
+                   latest.error_summary AS latest_error_summary
+              FROM playlists p
+              LEFT JOIN LATERAL (
+                  SELECT finished_at, seen_count, new_count, already_present_count,
+                         removed_count, error_class, error_summary
+                    FROM sync_runs
+                   WHERE playlist_id = p.id
+                   ORDER BY finished_at DESC NULLS LAST, id DESC
+                   LIMIT 1
+              ) latest ON true
+             WHERE {' AND '.join(conditions)}
+             ORDER BY p.updated_at DESC, p.id DESC
+             LIMIT %s OFFSET %s
+            """,
+            (*params, limit, offset),
+        )
+        rows = [dict(row) for row in cur.fetchall()]
+    for row in rows:
+        if row["source_type"] == "channel" and str(row["youtube_ref"]).startswith("@"):
+            row["canonical_url"] = f"https://www.youtube.com/{row['youtube_ref']}/videos"
+        else:
+            row["canonical_url"] = f"https://www.youtube.com/playlist?list={row['youtube_ref']}"
+    return rows
+
+
+def source_sync_history(
+    conn: psycopg.Connection[Any], source_id: int, *, limit: int = DEFAULT_LIMIT
+) -> list[dict[str, Any]]:
+    """Return append-only synchronization runs for one source."""
+    if not 1 <= limit <= MAX_LIMIT:
+        raise ValueError(f"limit must be between 1 and {MAX_LIMIT}")
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT id, playlist_id, started_at, finished_at, seen_count, new_count,
+                   already_present_count, removed_count, cursor, error_class, error_summary
+              FROM sync_runs
+             WHERE playlist_id = %s
+             ORDER BY finished_at DESC NULLS LAST, id DESC
+             LIMIT %s
+            """,
+            (source_id, limit),
+        )
+        return [dict(row) for row in cur.fetchall()]
+
+
 def list_videos(
     conn: psycopg.Connection[Any],
     *,

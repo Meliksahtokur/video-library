@@ -24,6 +24,13 @@ class SourceType(StrEnum):
     LINK_LIST = "link_list"
 
 
+class IngestInputKind(StrEnum):
+    VIDEO = "video"
+    PLAYLIST = "playlist"
+    CHANNEL = "channel"
+    LINK_LIST = "link_list"
+
+
 class VideoState(StrEnum):
     DISCOVERED = "discovered"
     TRANSCRIPT_PENDING = "transcript_pending"
@@ -310,3 +317,19 @@ class SyncReport:
             raise ValueError("sync report counts must be non-negative")
         if self.seen != self.new + self.already_present:
             raise ValueError("seen must equal new plus already_present")
+
+
+@dataclass(frozen=True, slots=True)
+class RerunRequest:
+    """A deterministic request result for the UI and future job runners.
+
+    ``queued`` distinguishes a new request from an existing active job. The
+    latter is still a successful idempotent rerun request, never a reason to
+    force a second job around cooldown or lease protection.
+    """
+
+    target_type: str
+    target_id: int
+    submission_id: int
+    queued: bool
+    status: str

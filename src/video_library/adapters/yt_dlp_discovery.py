@@ -16,6 +16,13 @@ from video_library.protocols import DiscoveryError
 DEFAULT_TIMEOUT_SECONDS = 300
 
 
+def source_url(source_ref: str) -> str:
+    """Map the normalized source identity onto the public URL yt-dlp can scan."""
+    if source_ref.startswith("@"):
+        return f"https://www.youtube.com/{source_ref}/videos"
+    return f"https://www.youtube.com/playlist?list={source_ref}"
+
+
 def build_command(executable: Path, playlist_ref: str) -> list[str]:
     return [
         str(executable),
@@ -29,7 +36,7 @@ def build_command(executable: Path, playlist_ref: str) -> list[str]:
         "0",
         "--extractor-retries",
         "0",
-        f"https://www.youtube.com/playlist?list={playlist_ref}",
+        source_url(playlist_ref),
     ]
 
 
