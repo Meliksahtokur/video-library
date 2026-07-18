@@ -119,24 +119,39 @@ real lists/channels completes in bounded batches with no media file downloaded;
 scanning the same source twice makes the second pass produce only changes; a
 single provider failure does not stop the other videos.
 
-## Phase 3 — Structured enrichment
+## Phase 3 — Structured enrichment *(complete)*
 
-- One JSON-schema call per video: summary plus taxonomy classification.
-- Artifact cache key and provenance.
-- Allowlist validation against existing taxonomy IDs.
-- A proposal queue and a single repair attempt limit.
+- One JSON-schema call per video (ADR-0008): a learning document plus taxonomy
+  classification, sections, entities and keywords.
+- The artifact is a deep, faithful **learning document** in the reader's language
+  (Turkish), not a short abstract (ADR-0010); topics stay canonical English.
+- Artifact cache key and provenance (`model`, prompt/schema/taxonomy version,
+  input hash); a version bump earns a fresh artifact and archives the old one.
+- Allowlist validation against existing taxonomy IDs; content that fits no node
+  becomes a `taxonomy_proposal`, merged by normalized name.
 
-Exit gate: no second LLM call while the transcript hash is unchanged; an invented
-category ID never persists.
+Exit gate — satisfied: no second LLM call while the transcript hash is unchanged;
+an invented category ID never persists. Run to date: 32/32 videos enriched.
 
-## Phase 4 — A simple library surface
+## Phase 4 — A simple library surface *(partly done)*
 
-- CLI first; then a small server-rendered UI.
-- Filters for playlist/channel, topic, type, level, purpose and language.
-- Summary, transcript and timestamped YouTube links.
+Done — the **read-only viewer** (ADR-0009), served by `video-library serve`:
+server-rendered HTML + htmx, localhost-only, no authored JS. A library grid with
+search and facet filters (topic, type, level, purpose, language, and
+**publisher**), and detail pages rendering the learning document, timestamped
+sections with YouTube links, and provenance. The same core reads back a JSON API.
+The **publisher/title layer** is populated deterministically via oEmbed
+(`taxonomy.md` §0) — real titles as labels, a publisher facet for categorizing by
+channel.
+
+Not done — the **control panel (v2)**: write actions over the same façade
+(trigger sync/fetch/enrich, job-queue and circuit/block status, and the taxonomy
+proposal review/freeze workflow). It is the next design (its own ADR for the write
+surface); see `docs/ui.md`.
 
 Exit gate: the user can find what they are looking for in a chosen collection
-using metadata filters, and can read the summaries comfortably.
+using metadata filters, and can read the learning documents comfortably. *(Met for
+the read side; the control panel is a separate surface.)*
 
 ## Phase 5 — Search
 
