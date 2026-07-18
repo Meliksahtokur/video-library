@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment=VIDEO_LIBRARY_DSN=postgresql:///video_library
-ExecStart=/home/USER/.local/bin/video-library worker --loop
+ExecStart=/home/USER/.local/bin/video-library worker --loop --worker-id=video-library-worker
 Restart=always
 RestartSec=5
 # App-level liveness is recorded in worker_heartbeats. Native sd_notify watchdog
@@ -14,4 +14,4 @@ RestartSec=5
 # WatchdogSec=60
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

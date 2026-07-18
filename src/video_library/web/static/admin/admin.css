@@ -20,6 +20,11 @@
 .status-down, .status-blocked { color: #9a2d24; border-color: #dc9f98; background: #fbe3df; }
 .heartbeat-list { display: grid; gap: .35rem; margin: 0 0 1rem; padding: .7rem 0; list-style: none; color: var(--muted); font-size: .78rem; }
 .status-dot { display: inline-block; width: .55rem; height: .55rem; margin-right: .25rem; border-radius: 50%; background: currentColor; }
+.worker-control { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0 0 1rem; }
+.worker-service-summary { margin: 0; color: var(--muted); font-size: .8rem; }
+.worker-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .55rem; }
+.worker-buttons form { margin: 0; }
+.worker-buttons button { min-height: 2.4rem; }
 .queue-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .queue-card { min-width: 0; }
 .queue-card-blocked { border-color: #dc9f98; }
@@ -52,6 +57,8 @@
 @media (max-width: 760px) {
   .admin-actions, .chart-grid { grid-template-columns: 1fr; }
   .admin-hero, .section-heading { align-items: flex-start; flex-direction: column; }
+  .worker-control { align-items: flex-start; flex-direction: column; }
+  .worker-buttons { justify-content: flex-start; }
   .status-badges { justify-content: flex-start; }
 }
 

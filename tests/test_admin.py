@@ -279,10 +279,14 @@ def test_admin_dashboard_is_separate_and_uses_only_local_assets(
     assert "hx-confirm=" in dashboard.text
     assert "/static/admin/chart.min.js" in dashboard.text
     assert "/static/admin/admin.js" in dashboard.text
+    assert 'hx-post="/admin/worker/' in dashboard.text
+    assert "data-open-worker-logs" in dashboard.text
+    assert 'data-job-details="fetch_transcript"' in dashboard.text
     assert "cdn" not in dashboard.text.lower()
 
     public = admin_client.get("/")
     assert public.status_code == 200
+    assert 'href="/admin">Admin panel</a>' in public.text
     assert "/static/admin/admin.js" not in public.text
     assert "/static/admin/chart.min.js" not in public.text
 
@@ -320,3 +324,45 @@ def test_logs_endpoint_is_sse_and_loopback_guarded(
 
     forbidden = admin_client.get("/admin/logs", headers={"Host": "example.invalid"})
     assert forbidden.status_code == 403
+
+
+def test_worker_controls_are_loopback_guarded_and_report_result(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def fake_control(action: str, *, dsn: str) -> str:
+        calls.append((action, dsn))
+        return "Worker started and automatic recovery enabled."
+
+    monkeypatch.setattr(web, "control_worker_service", fake_control)
+    response = admin_client.post("/admin/worker/start")
+    assert response.status_code == 200
+    assert "Worker started and automatic recovery enabled." in response.text
+    assert calls == [("start", "unused-when-overridden")]
+
+    forbidden = admin_client.post(
+        "/admin/worker/restart",
+        headers={"Origin": "https://example.invalid"},
+    )
+    assert forbidden.status_code == 403
+    assert calls == [("start", "unused-when-overridden")]
+
+    unknown = admin_client.post("/admin/worker/destroy")
+    assert unknown.status_code == 404
+
+
+def test_stale_worker_records_can_be_removed_from_panel(
+    admin_client: TestClient, conn: psycopg.Connection[Any], storage: Storage
+) -> None:
+    storage.upsert_heartbeat("abandoned-worker", note="stopped")
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE worker_heartbeats SET last_seen_at = now() - interval '10 minutes' "
+            "WHERE worker_id = 'abandoned-worker'"
+        )
+
+    response = admin_client.post("/admin/workers/prune")
+    assert response.status_code == 200
+    assert "Removed 1 stale worker records." in response.text
+    assert storage.read_heartbeats() == []

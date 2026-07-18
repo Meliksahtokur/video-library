@@ -9,13 +9,11 @@ dependencies = [
     "markdown>=3.7",
     "psycopg[binary]>=3.2",
     "uvicorn>=0.35",
-]
-
-[project.optional-dependencies]
-providers = [
     "youtube-transcript-api==1.2.4",
     "yt-dlp==2026.7.4",
 ]
+
+[project.optional-dependencies]
 dev = [
     "httpx>=0.28",
     "pytest>=9.0",

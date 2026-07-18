@@ -7,6 +7,7 @@ import ipaddress
 import os
 import shutil
 from collections.abc import Generator
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import parse_qs, urlsplit
@@ -33,6 +34,11 @@ from video_library.services import (
     ingest_refs,
 )
 from video_library.storage import Storage
+from video_library.worker_service import (
+    WorkerServiceError,
+    control_worker_service,
+    worker_service_status,
+)
 
 WEB_ROOT = Path(__file__).parent
 templates = Jinja2Templates(directory=WEB_ROOT / "templates")
@@ -271,7 +277,11 @@ def create_app(dsn: str | None = None) -> FastAPI:
         return templates.TemplateResponse(
             request=request,
             name="admin/_queue.html",
-            context={"status": read_queue_status(conn), "message": message},
+            context={
+                "status": read_queue_status(conn),
+                "service": worker_service_status(),
+                "message": message,
+            },
         )
 
     @app.get("/admin", response_class=HTMLResponse)
@@ -279,7 +289,10 @@ def create_app(dsn: str | None = None) -> FastAPI:
         return templates.TemplateResponse(
             request=request,
             name="admin/dashboard.html",
-            context={"status": read_queue_status(conn)},
+            context={
+                "status": read_queue_status(conn),
+                "service": worker_service_status(),
+            },
         )
 
     @app.get("/admin/queue", response_class=HTMLResponse)
@@ -337,6 +350,28 @@ def create_app(dsn: str | None = None) -> FastAPI:
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         return queue_fragment(request, conn, message=f"Moved {count} {queue} jobs to due.")
+
+    @app.post("/admin/worker/{action}", response_class=HTMLResponse)
+    def admin_worker_action(request: Request, action: str, conn: Connection) -> HTMLResponse:
+        require_loopback(request, check_origin=True)
+        if action not in {"start", "restart", "stop"}:
+            raise HTTPException(status_code=404, detail="Unknown worker action")
+        dsn = request.app.state.dsn or db.dsn_from_env()
+        try:
+            message = control_worker_service(action, dsn=dsn)
+        except WorkerServiceError as error:
+            message = f"Worker action failed: {error}"
+        return queue_fragment(request, conn, message=message)
+
+    @app.post("/admin/workers/prune", response_class=HTMLResponse)
+    def admin_prune_workers(request: Request, conn: WriteConnection) -> HTMLResponse:
+        require_loopback(request, check_origin=True)
+        count = Storage(conn).delete_stale_heartbeats(
+            older_than=timedelta(
+                seconds=read_queue_status(conn)["heartbeat_stale_seconds"]
+            )
+        )
+        return queue_fragment(request, conn, message=f"Removed {count} stale worker records.")
 
     return app
 

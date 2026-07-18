@@ -104,6 +104,15 @@ class Storage:
             )
             return list(cur.fetchall())
 
+    def delete_stale_heartbeats(self, *, older_than: timedelta) -> int:
+        """Remove abandoned worker identities without touching a live heartbeat."""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM worker_heartbeats WHERE last_seen_at < now() - %s::interval",
+                (older_than,),
+            )
+            return cur.rowcount
+
     # -- sources ------------------------------------------------------------
 
     def upsert_playlist(

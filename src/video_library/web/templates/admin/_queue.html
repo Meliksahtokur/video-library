@@ -8,9 +8,50 @@
     </div>
     <div class="status-badges">
       <span class="status-badge status-{{ status.worker_status }}">Worker {{ status.worker_status }}</span>
+      <span class="status-badge {% if service.active %}status-up{% else %}status-down{% endif %}">
+        Service {{ service.state }}
+      </span>
       <span class="status-badge {% if status.circuit_open %}status-blocked{% else %}status-clear{% endif %}">
         Circuit {% if status.circuit_open %}open{% else %}clear{% endif %}
       </span>
+    </div>
+  </div>
+
+  <div class="worker-control panel">
+    <div>
+      <p class="panel-kicker">Worker service</p>
+      <p class="worker-service-summary">
+        {% if service.active %}
+          Running as PID {{ service.pid }} · {{ service.restarts }} automatic restarts
+        {% elif service.installed %}
+          Installed but stopped · last result {{ service.detail }}
+        {% elif service.available %}
+          Not installed. Start installs a supervised user service with automatic recovery.
+        {% else %}
+          Service manager unavailable: {{ service.detail }}
+        {% endif %}
+      </p>
+    </div>
+    <div class="worker-buttons">
+      {% if service.active %}
+        <form hx-post="/admin/worker/restart" hx-target="#queue-panel" hx-swap="outerHTML">
+          <button type="submit">Restart worker</button>
+        </form>
+        <form hx-post="/admin/worker/stop" hx-target="#queue-panel" hx-swap="outerHTML"
+              hx-confirm="Stop the worker daemon? Queued jobs will remain safe.">
+          <button type="submit" class="secondary-button">Stop worker</button>
+        </form>
+      {% else %}
+        <form hx-post="/admin/worker/start" hx-target="#queue-panel" hx-swap="outerHTML">
+          <button type="submit">{% if service.installed %}Start worker{% else %}Install & start worker{% endif %}</button>
+        </form>
+      {% endif %}
+      <button type="button" class="secondary-button" data-open-worker-logs>Observe live logs</button>
+      {% if status.heartbeats | selectattr('status', 'equalto', 'stale') | list %}
+        <form hx-post="/admin/workers/prune" hx-target="#queue-panel" hx-swap="outerHTML">
+          <button type="submit" class="text-button">Remove stale worker records</button>
+        </form>
+      {% endif %}
     </div>
   </div>
 
@@ -52,7 +93,7 @@
         <button type="submit" class="secondary-button">Reset queue to due</button>
       </form>
 
-      <details class="job-details">
+      <details class="job-details" data-job-details="{{ queue.job_type }}">
         <summary>Inspect jobs ({{ queue.total }})</summary>
         {% if queue.jobs %}
         <div class="job-table-wrap">

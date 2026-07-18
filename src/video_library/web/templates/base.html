@@ -15,7 +15,10 @@
         <span class="brand-mark" aria-hidden="true">VL</span>
         <span>Video Library</span>
       </a>
-      {% block local_badge %}<span class="local-badge">Local · read-only</span>{% endblock %}
+      <div class="site-header-actions">
+        {% block header_actions %}<a class="header-button" href="/admin">Admin panel</a>{% endblock %}
+        {% block local_badge %}<span class="local-badge">Local · read-only</span>{% endblock %}
+      </div>
     </header>
     {% block content %}{% endblock %}
   </body>

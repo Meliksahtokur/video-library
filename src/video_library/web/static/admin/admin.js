@@ -49,12 +49,12 @@
     if (!button || !output) return;
     let source = null;
 
-    button.addEventListener("click", () => {
+    const toggle = () => {
       if (source) {
         source.close();
         source = null;
         button.textContent = "Open log stream";
-        return;
+        return false;
       }
       output.hidden = false;
       output.textContent = "Connecting to worker logs…\n";
@@ -73,12 +73,37 @@
         button.textContent = "Open log stream";
       };
       button.textContent = "Close log stream";
+      return true;
+    };
+
+    button.addEventListener("click", toggle);
+    document.addEventListener("click", (event) => {
+      const observe = event.target.closest("[data-open-worker-logs]");
+      if (!observe) return;
+      document.querySelector(".logs-panel")?.scrollIntoView({ behavior: "smooth" });
+      if (!source) toggle();
+    });
+  }
+
+  function preserveOpenJobDetails() {
+    let openQueues = [];
+    document.addEventListener("htmx:beforeSwap", (event) => {
+      if (event.detail.target?.id !== "queue-panel") return;
+      openQueues = Array.from(document.querySelectorAll("[data-job-details][open]"))
+        .map((details) => details.dataset.jobDetails);
+    });
+    document.addEventListener("htmx:afterSwap", (event) => {
+      if (event.detail.target?.id !== "queue-panel") return;
+      document.querySelectorAll("[data-job-details]").forEach((details) => {
+        details.open = openQueues.includes(details.dataset.jobDetails);
+      });
     });
   }
 
   window.addEventListener("DOMContentLoaded", () => {
     refreshMetrics();
     setupLogs();
+    preserveOpenJobDetails();
   });
   window.addEventListener("resize", refreshMetrics);
   window.setInterval(refreshMetrics, 15000);

@@ -20,6 +20,8 @@ a { color: inherit; }
 .brand { display: inline-flex; gap: .7rem; align-items: center; font-weight: 750; text-decoration: none; letter-spacing: -.02em; }
 .brand-mark { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: .65rem; color: white; background: var(--accent); font-size: .74rem; letter-spacing: .08em; }
 .local-badge { color: var(--muted); font-size: .78rem; border: 1px solid var(--line); border-radius: 99px; padding: .35rem .65rem; background: color-mix(in srgb, var(--surface) 80%, transparent); }
+.site-header-actions { display: flex; align-items: center; gap: .65rem; }
+.header-button { border-radius: .7rem; padding: .55rem .8rem; color: white; background: var(--accent); font-size: .78rem; font-weight: 800; text-decoration: none; }
 .page-shell { max-width: 1240px; margin: 0 auto; padding: 2.5rem 2rem 5rem; }
 .hero { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(28rem, .8fr); gap: 3rem; align-items: end; padding: 3rem 0 3.5rem; }
 .eyebrow { margin: 0 0 .6rem; color: var(--accent); font-size: .75rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }

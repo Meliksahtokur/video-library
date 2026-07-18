@@ -1,9 +1,9 @@
 # systemd units
 
-These units are examples and are not installed or enabled automatically. The web
-viewer and worker are supervised independently: neither starts, stops, or restarts
-the other. PostgreSQL is their only shared runtime dependency, and journald stores
-their logs.
+These units are examples. The control panel can install, start, stop, and restart
+the worker user service automatically; the files remain useful for manual or
+packaged deployments. The web viewer and worker are supervised independently.
+PostgreSQL is their only shared runtime dependency, and journald stores their logs.
 
 To install them as user services:
 
