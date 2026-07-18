@@ -193,8 +193,9 @@ works over the same export for free.
 
 ## Out of MVP scope
 
-- Redis/Celery/Kafka/Temporal;
-- a bespoke long-running daemon;
+- Redis/Celery/Kafka/Temporal, and any bespoke scheduler or hand-written
+  supervisor. A systemd-managed `worker --loop` is none of these and **is** in
+  scope for the control panel (ADR-0012);
 - an automatic browser/cookie/proxy ladder;
 - a multi-LLM-agent flow per video;
 - vector-only search from the start;

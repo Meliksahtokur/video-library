@@ -99,39 +99,48 @@ FTS, and that no endpoint performs a write.
 2. **M2 — minimal UI:** server-rendered library grid + detail view (htmx), on localhost.
 3. **M3 — search + facet filter** wired to the API.
 
-## v2 — the control panel (ADR-0011)
+## v2 — the control panel (ADR-0011, ADR-0012)
 
 The control panel adds a **write surface** over the same façade, under `/admin`,
-kept separate from the public read viewer so the read surface stays safe to expose.
-Decided in ADR-0011: **the panel manages the queue and observes; it does not
-execute.** Every action is a thin, fast DB mutation mapped to `services`/`storage`;
-the `--once` workers (a cron/systemd timer, ADR-0007) do the actual fetching and
-enriching. htmx + server-rendered HTML, no authored JS. Localhost trust, with a
-confirmation step on costly or irreversible actions.
+kept separate from the public read viewer so the read surface stays JS-free and safe
+to expose. Execution is **hybrid** (ADR-0011): cheap, safe mutations run in the
+request; heavy work (fetch, oEmbed, LLM) is only *enqueued* and the **worker daemon**
+(`worker --loop`, systemd-supervised, ADR-0012) runs it. The panel then shows it
+move. Localhost trust, confirmation on costly/irreversible actions. htmx for forms
+and fragments; a small vendored JS budget on `/admin` only for graphs and live logs.
 
 Delivered in two milestones.
 
-### M1 — operate + observe
+### M1 — the daemon + operate + observe
 
-- **Add videos:** a form that pastes URLs/IDs or a link list → `POST /admin/ingest`
-  (`ingest_refs`), which creates videos and enqueues `fetch_transcript` +
-  `fetch_metadata`. Returns seen / new / already-present counts.
-- **Put work on the queues (enqueue, do not run):**
-  - `POST /admin/videos/{id}/reenrich` — enqueue an `enrich_video` job (e.g. after
-    a prompt-version bump); the artifact cache key means completed videos are
-    skipped, so this is safe to press.
+- **Worker daemon (ADR-0012):** `worker --loop` around the existing per-queue
+  processing, with idle backoff, a `worker_heartbeats` write each tick, and the same
+  pacing/circuit-breaker/lease behavior as `--once`. systemd units for the daemon and
+  the server (`Restart=always`, `WatchdogSec`, `WantedBy=multi-user.target`), shipped
+  disabled by default.
+- **Add videos:** a form (URLs/IDs or a link list) → `POST /admin/ingest`
+  (`ingest_refs`), creating videos and enqueuing `fetch_transcript` +
+  `fetch_metadata`. Returns seen / new / already-present.
+- **Put work on the queues (enqueue, the daemon runs it):**
+  - `POST /admin/videos/{id}/reenrich` — enqueue `enrich_video` (safe: the cache key
+    skips completed videos).
   - `POST /admin/metadata/backfill` — enqueue `fetch_metadata` for videos missing a
-    publisher (confirmed: it is a batch that touches YouTube).
+    publisher (confirmed; touches YouTube when the daemon runs it).
   - `POST /admin/queue/reset` — move deferred/failed jobs of a queue to due
-    (`retry_at = now()`), i.e. clear a block so the next timer tick retries
-    (confirmed).
-- **Queue + block dashboard (read):** `GET /admin/queue` → per-queue job counts by
-  state, the circuit/block status and each deferred job's `retry_at`, refreshed
-  live by an htmx fragment polling every few seconds. This is how the user watches
-  a batch drain and sees a block open/clear.
+    (`retry_at = now()`) to clear a block (confirmed).
+- **Live monitoring dashboard:**
+  - *State:* per-queue counts by state, per-job attempt/error/`retry_at`, batch
+    progress, and the block/circuit indicator — an htmx fragment polling every few
+    seconds (`GET /admin/queue`).
+  - *Liveness:* the heartbeat drives a "worker up / stale / down" badge, so a hung or
+    dead worker is never shown as busy.
+  - *Graphs:* throughput, queue depth, success/fail, and token spend, drawn client
+    side from the same read data (the `/admin` JS budget).
+  - *Logs:* the daemon's full logs live in journald; `GET /admin/logs` streams them
+    on demand over **SSE**. Graphed by default, raw log one click away.
 
-The execution itself is the existing `worker --once` run by a timer; M1 makes the
-work *ready* and *visible*, it does not run it in the web process.
+The honest limit (ADR-0011): a long job shows as *running with elapsed time*, not a
+percentage inside one LLM call.
 
 ### M2 — taxonomy review + freeze (governance gate)
 
@@ -145,6 +154,7 @@ work *ready* and *visible*, it does not run it in the web process.
 
 ### Not in v2
 
-Auth/multi-user, a non-loopback bind, and any authored-JS interaction (which would
-need its own ADR). Execution of long-running work inside the web process is
-explicitly rejected (ADR-0011).
+Auth/multi-user, a non-loopback bind, and any JS on the public read viewer (its JS
+budget is `/admin` only). Executing long-running work inside the web process is
+explicitly rejected — the daemon runs it (ADR-0011/0012). Sub-call progress inside a
+single LLM call (a percentage) is out of scope.
