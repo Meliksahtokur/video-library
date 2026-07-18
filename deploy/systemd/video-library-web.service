@@ -1,0 +1,14 @@
+[Unit]
+Description=Video Library read-only web viewer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=VIDEO_LIBRARY_DSN=postgresql:///video_library
+ExecStart=/home/USER/.local/bin/video-library serve
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

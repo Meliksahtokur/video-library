@@ -1,8 +1,7 @@
-"""The worker: claim, run, close — bounded, paced, and stoppable.
+"""Workers: bounded queue passes plus the supervised daemon that calls them.
 
-`--once` on purpose (ADR-0003/0007): a run claims a bounded number of jobs and
-exits. cron or a systemd timer calls it again. There is no daemon to supervise
-and no scheduler to write.
+The per-queue workers remain the unit of correctness. The daemon in ADR-0012 is
+only a small loop around those workers, with idle backoff and observable liveness.
 """
 
 from __future__ import annotations
@@ -40,6 +39,9 @@ PACING_MIN_SECONDS = 4.0
 PACING_MAX_SECONDS = 8.0
 BLOCK_COOLDOWN = timedelta(hours=6)
 RETRY_BACKOFF = timedelta(minutes=10)
+DAEMON_JOBS_PER_QUEUE = 1
+DAEMON_MAX_IDLE_SECONDS = 60.0
+DEFAULT_HEARTBEAT_SECONDS = 30.0
 
 # A block is provider-wide, so trying the fallback means aiming more traffic at
 # the same origin from the same IP that just refused us. These classes stop the
@@ -248,9 +250,7 @@ def process_enrichment_job(
     prompt = build_prompt(transcript.segments, title=title, duration_ms=duration_ms)
     try:
         response = llm.structured_output(prompt, OUTPUT_SCHEMA)
-        output = validate(
-            dict(response.output), transcript_end_ms=transcript.segments[-1].end_ms
-        )
+        output = validate(dict(response.output), transcript_end_ms=transcript.segments[-1].end_ms)
     except (CodexError, EnrichmentError) as exc:
         storage.fail(
             job.id,
@@ -446,3 +446,181 @@ def run_metadata_worker(
             break
 
     return report
+
+
+def _stop_requested(stop: Callable[[], bool] | object | None) -> bool:
+    if stop is None:
+        return False
+    is_set = getattr(stop, "is_set", None)
+    if callable(is_set):
+        return bool(is_set())
+    if callable(stop):
+        return bool(stop())
+    raise TypeError("stop must be a callable or an Event-like object")
+
+
+def _sleep_with_heartbeats(
+    storage: Storage,
+    *,
+    worker_id: str,
+    seconds: float,
+    heartbeat_every: float,
+    note: str,
+    sleep: Callable[[float], object],
+    stop: Callable[[], bool] | object | None,
+) -> None:
+    """Sleep without letting the worker's heartbeat become stale."""
+    remaining = seconds
+    while remaining > 0 and not _stop_requested(stop):
+        chunk = min(remaining, heartbeat_every)
+        sleep(chunk)
+        remaining -= chunk
+        if _stop_requested(stop):
+            break
+        storage.upsert_heartbeat(worker_id, note=note)
+        storage.commit()
+
+
+def run_daemon(
+    storage: Storage,
+    *,
+    providers: list[TranscriptProvider],
+    llm: LlmProvider,
+    metadata_provider: MetadataProvider,
+    worker_id: str,
+    poll_interval: float,
+    jitter: Callable[[float, float], float] = random.uniform,
+    sleep: Callable[[float], object] = time.sleep,
+    stop: Callable[[], bool] | object | None = None,
+    heartbeat_every: float = DEFAULT_HEARTBEAT_SECONDS,
+    languages: list[str] | None = None,
+) -> None:
+    """Drain small passes from every queue until a clean stop is requested.
+
+    A heartbeat is committed before and after every possible job. This is
+    deliberately enough for the first daemon milestone: a long provider or LLM
+    call is bracketed without adding a heartbeat thread that could outlive it.
+    """
+    if poll_interval <= 0:
+        raise ValueError("poll_interval must be greater than zero")
+    if heartbeat_every <= 0:
+        raise ValueError("heartbeat_every must be greater than zero")
+
+    transcript_languages = languages or ["en"]
+    idle_delay = poll_interval
+    idle_cap = max(poll_interval, DAEMON_MAX_IDLE_SECONDS)
+
+    def heartbeat(*, queue: str | None = None, note: str | None = None) -> None:
+        storage.upsert_heartbeat(worker_id, queue=queue, note=note)
+        storage.commit()
+
+    heartbeat(note="starting")
+
+    while not _stop_requested(stop):
+        claimed = 0
+        provider_work_since_pace = False
+        stopped_between_jobs = False
+
+        for queue in ("transcript", "metadata", "enrichment"):
+            if _stop_requested(stop):
+                stopped_between_jobs = True
+                break
+
+            if queue in {"transcript", "metadata"} and provider_work_since_pace:
+                heartbeat(note="pacing")
+                _sleep_with_heartbeats(
+                    storage,
+                    worker_id=worker_id,
+                    seconds=_sleep_seconds(jitter),
+                    heartbeat_every=heartbeat_every,
+                    note="pacing",
+                    sleep=sleep,
+                    stop=stop,
+                )
+                provider_work_since_pace = False
+                if _stop_requested(stop):
+                    stopped_between_jobs = True
+                    break
+
+            # The queue helper claims at most one job. Writing immediately before
+            # it means a long provider/model call is visible as work on this queue.
+            heartbeat(queue=queue, note="polling")
+            if _stop_requested(stop):
+                stopped_between_jobs = True
+                break
+
+            if queue == "transcript":
+                report = run_transcript_worker(
+                    storage,
+                    providers,
+                    languages=transcript_languages,
+                    max_jobs=DAEMON_JOBS_PER_QUEUE,
+                    owner=worker_id,
+                    sleep=sleep,
+                    jitter=jitter,
+                    commit=storage.commit,
+                )
+            elif queue == "metadata":
+                report = run_metadata_worker(
+                    storage,
+                    metadata_provider,
+                    max_jobs=DAEMON_JOBS_PER_QUEUE,
+                    owner=worker_id,
+                    sleep=sleep,
+                    jitter=jitter,
+                    commit=storage.commit,
+                )
+            else:
+                report = run_enrichment_worker(
+                    storage,
+                    llm,
+                    max_jobs=DAEMON_JOBS_PER_QUEUE,
+                    owner=worker_id,
+                    commit=storage.commit,
+                )
+
+            claimed += report.claimed
+            if queue in {"transcript", "metadata"} and report.claimed:
+                provider_work_since_pace = True
+            if report.claimed:
+                note = "blocked" if getattr(report, "blocked", False) else "processed"
+                heartbeat(queue=queue, note=note)
+
+        if stopped_between_jobs:
+            break
+
+        if claimed:
+            if provider_work_since_pace:
+                heartbeat(note="pacing")
+                _sleep_with_heartbeats(
+                    storage,
+                    worker_id=worker_id,
+                    seconds=_sleep_seconds(jitter),
+                    heartbeat_every=heartbeat_every,
+                    note="pacing",
+                    sleep=sleep,
+                    stop=stop,
+                )
+                if _stop_requested(stop):
+                    break
+            idle_delay = poll_interval
+            heartbeat(note="active")
+            continue
+
+        heartbeat(note="idle")
+        sleep_seconds = min(
+            idle_cap,
+            max(0.0, jitter(idle_delay * 0.9, idle_delay * 1.1)),
+        )
+        _sleep_with_heartbeats(
+            storage,
+            worker_id=worker_id,
+            seconds=sleep_seconds,
+            heartbeat_every=heartbeat_every,
+            note="idle",
+            sleep=sleep,
+            stop=stop,
+        )
+        idle_delay = min(idle_delay * 2, idle_cap)
+
+    heartbeat(note="stopped")

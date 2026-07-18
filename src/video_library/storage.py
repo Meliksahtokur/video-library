@@ -63,6 +63,46 @@ class Storage:
     def __init__(self, conn: psycopg.Connection) -> None:
         self._conn = conn
 
+    def commit(self) -> None:
+        """Commit the caller-owned transaction on this storage connection."""
+        self._conn.commit()
+
+    # -- worker liveness ----------------------------------------------------
+
+    def upsert_heartbeat(
+        self,
+        worker_id: str,
+        *,
+        queue: str | None = None,
+        note: str | None = None,
+    ) -> None:
+        """Create or refresh the single liveness row owned by a worker."""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO worker_heartbeats (worker_id, last_seen_at, queue, note)
+                VALUES (%s, now(), %s, %s)
+                ON CONFLICT (worker_id) DO UPDATE
+                    SET last_seen_at = now(),
+                        queue = EXCLUDED.queue,
+                        note = EXCLUDED.note,
+                        updated_at = now()
+                """,
+                (worker_id, queue, note),
+            )
+
+    def read_heartbeats(self) -> list[dict[str, Any]]:
+        """Return all worker liveness rows in stable worker-id order."""
+        with self._conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT worker_id, last_seen_at, queue, note, updated_at
+                  FROM worker_heartbeats
+                 ORDER BY worker_id
+                """
+            )
+            return list(cur.fetchall())
+
     # -- sources ------------------------------------------------------------
 
     def upsert_playlist(

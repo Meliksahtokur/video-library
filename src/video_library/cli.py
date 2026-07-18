@@ -8,9 +8,13 @@ parses arguments, calls `services`, and prints — it decides nothing.
 from __future__ import annotations
 
 import argparse
+import os
+import signal
+import socket
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from threading import Event
 
 from video_library import db
 from video_library.adapters.codex import (
@@ -26,6 +30,7 @@ from video_library.models import SourceType
 from video_library.services import SourceRefError, add_source, ingest_refs
 from video_library.storage import Storage
 from video_library.worker import (
+    run_daemon,
     run_enrichment_worker,
     run_metadata_worker,
     run_transcript_worker,
@@ -38,6 +43,13 @@ def _localhost_host(value: str) -> str:
             "the read-only viewer only accepts 127.0.0.1; public interfaces are forbidden"
         )
     return value
+
+
+def _positive_float(value: str) -> float:
+    parsed = float(value)
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be greater than zero")
+    return parsed
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -66,8 +78,10 @@ def _build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("refs", nargs="*", help="video URLs or IDs")
     ingest.add_argument("--file", dest="links_file", help="file with one URL/ID per line")
 
-    worker = sub.add_parser("worker", help="run one bounded pass over a queue")
-    worker.add_argument("--once", action="store_true", default=True, help=argparse.SUPPRESS)
+    worker = sub.add_parser("worker", help="run a bounded queue pass or the worker daemon")
+    mode = worker.add_mutually_exclusive_group()
+    mode.add_argument("--once", action="store_true", default=True, help=argparse.SUPPRESS)
+    mode.add_argument("--loop", action="store_true", help="run continuously across all queues")
     worker.add_argument(
         "--queue", choices=["transcript", "enrichment", "metadata"], default="transcript"
     )
@@ -90,6 +104,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Comma-separated language preference, most preferred first",
     )
     worker.add_argument("--owner", default="worker-1")
+    worker.add_argument(
+        "--poll-interval",
+        type=_positive_float,
+        default=5.0,
+        help="Initial idle polling interval in seconds for --loop",
+    )
+    worker.add_argument(
+        "--worker-id",
+        help="Heartbeat and lease identity for --loop (defaults to hostname-pid)",
+    )
 
     sub.add_parser("status", help="show what is actually stored")
 
@@ -155,10 +179,47 @@ def _run(args: argparse.Namespace) -> int:
                 return 2
             report = ingest_refs(storage, refs)
             conn.commit()
-            print(
-                f"seen {report.seen}  new {report.new}  "
-                f"already present {report.already_present}"
+            print(f"seen {report.seen}  new {report.new}  already present {report.already_present}")
+            return 0
+
+        if args.command == "worker" and args.loop:
+            providers = [
+                YouTubeTranscriptApiProvider(),
+                YtDlpSubtitleProvider(),
+            ]
+            llm = CodexLlmProvider(
+                model=args.model,
+                reasoning_effort=args.reasoning_effort,
+                timeout_seconds=args.timeout,
             )
+            metadata_provider = OEmbedMetadataProvider()
+            languages = [item.strip() for item in args.languages.split(",") if item.strip()]
+            worker_id = args.worker_id or f"{socket.gethostname()}-{os.getpid()}"
+            stop_event = Event()
+
+            def request_stop(_signum: int, _frame: object) -> None:
+                stop_event.set()
+
+            watched_signals = (signal.SIGINT, signal.SIGTERM)
+            previous_handlers = {
+                watched: signal.signal(watched, request_stop) for watched in watched_signals
+            }
+            try:
+                run_daemon(
+                    storage,
+                    providers=providers,
+                    llm=llm,
+                    metadata_provider=metadata_provider,
+                    worker_id=worker_id,
+                    poll_interval=args.poll_interval,
+                    sleep=stop_event.wait,
+                    stop=stop_event,
+                    languages=languages,
+                )
+            finally:
+                for watched, previous in previous_handlers.items():
+                    signal.signal(watched, previous)
+            print(f"worker {worker_id} stopped")
             return 0
 
         if args.command == "worker" and args.queue == "enrichment":
@@ -178,9 +239,7 @@ def _run(args: argparse.Namespace) -> int:
                 f"already cached {report.cached}  failed {report.failed}  "
                 f"new topic proposals {report.proposals}"
             )
-            print(
-                f"tokens: {report.input_tokens} in / {report.output_tokens} out"
-            )
+            print(f"tokens: {report.input_tokens} in / {report.output_tokens} out")
             return 0 if report.failed == 0 else 3
 
         if args.command == "worker" and args.queue == "metadata":
@@ -278,7 +337,9 @@ def _run(args: argparse.Namespace) -> int:
                 print("no sources registered")
                 return 0
             for source_id, source_type, ref, title, videos in rows:
-                print(f"{source_id:>4}  {source_type:<9}  {ref:<26}  {videos:>5} videos  {title or ''}")
+                print(
+                    f"{source_id:>4}  {source_type:<9}  {ref:<26}  {videos:>5} videos  {title or ''}"
+                )
             return 0
 
     return 1
