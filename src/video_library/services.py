@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from video_library.models import (
     DiscoveredVideo,
@@ -90,7 +91,15 @@ def ingest_video(storage: Storage, video: DiscoveredVideo, *, playlist_id: int) 
 
 
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
-_URL_VIDEO_ID = re.compile(r"(?:v=|youtu\.be/|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{11})")
+_YOUTUBE_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtube-nocookie.com",
+    "www.youtube-nocookie.com",
+}
+_SHORT_YOUTUBE_HOSTS = {"youtu.be", "www.youtu.be"}
 
 LINK_LIST_REF = "link_list:default"
 
@@ -101,13 +110,40 @@ def normalize_video_ref(ref: str) -> str:
     One video reaching us as a watch URL, a shorts URL and a bare ID must resolve
     to one row, so normalization happens here rather than in each caller.
     """
-    ref = ref.strip()
+    ref = ref.strip().removeprefix("<").removesuffix(">")
     if _VIDEO_ID.match(ref):
         return ref
-    match = _URL_VIDEO_ID.search(ref)
-    if match:
-        return match.group(1)
-    raise SourceRefError(f"unrecognized video reference: {ref!r}")
+
+    candidate = ref
+    if "://" not in candidate:
+        candidate = f"https://{candidate}"
+    parsed = urlsplit(candidate)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    video_id: str | None = None
+
+    if host in _SHORT_YOUTUBE_HOSTS:
+        video_id = parsed.path.strip("/").split("/", 1)[0]
+    elif host in _YOUTUBE_HOSTS:
+        path_parts = [unquote(part) for part in parsed.path.split("/") if part]
+        query = parse_qs(parsed.query)
+        if path_parts == ["watch"]:
+            video_id = query.get("v", [None])[0]
+        elif len(path_parts) >= 2 and path_parts[0] in {"embed", "live", "shorts", "v"}:
+            video_id = path_parts[1]
+        elif path_parts == ["attribution_link"]:
+            nested = query.get("u", [None])[0]
+            if nested:
+                nested_query = parse_qs(urlsplit(unquote(nested)).query)
+                video_id = nested_query.get("v", [None])[0]
+
+    if video_id and _VIDEO_ID.fullmatch(video_id):
+        return video_id
+
+    raise SourceRefError(
+        f"Could not recognize {ref!r}. Paste an individual YouTube video URL "
+        "(watch, youtu.be, Shorts, Live, or embed) or its 11-character video ID. "
+        "Playlist and channel URLs are not supported here."
+    )
 
 
 def ingest_refs(storage: Storage, refs: Iterable[str], *, source_ref: str = LINK_LIST_REF) -> SyncReport:
@@ -115,18 +151,22 @@ def ingest_refs(storage: Storage, refs: Iterable[str], *, source_ref: str = LINK
 
     Blank lines and `#` comments are skipped so a hand-kept list stays hand-kept.
     """
+    # Validate the whole batch before its first write. A bad second line must not
+    # leave the first line half-imported when this use case is called outside an
+    # HTTP transaction boundary.
+    video_ids = [
+        normalize_video_ref(line)
+        for raw in refs
+        if (line := raw.strip()) and not line.startswith("#")
+    ]
     playlist_id = storage.upsert_playlist(
         youtube_ref=source_ref, source_type=SourceType.LINK_LIST, title="Imported links"
     )
 
-    seen = 0
+    seen = len(video_ids)
     new = 0
-    for raw in refs:
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        video = DiscoveredVideo(youtube_video_id=normalize_video_ref(line))
-        seen += 1
+    for video_id in video_ids:
+        video = DiscoveredVideo(youtube_video_id=video_id)
         _, created = ingest_video(storage, video, playlist_id=playlist_id)
         if created:
             new += 1

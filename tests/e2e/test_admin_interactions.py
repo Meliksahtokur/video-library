@@ -56,6 +56,21 @@ def test_job_table_stays_stable_while_it_is_being_inspected(admin_page: Page) ->
     expect(admin_page.get_by_text("Live refresh paused while inspecting")).to_be_visible()
 
 
+def test_pasted_youtube_url_is_enqueued_and_invalid_url_shows_an_error(
+    admin_page: Page,
+) -> None:
+    refs = admin_page.get_by_label("One YouTube URL or ID per line")
+    refs.fill("https://www.youtube.com/watch?si=shared&v=aaaaaaaaaaa")
+    admin_page.get_by_role("button", name="Add and enqueue").click()
+    expect(admin_page.get_by_role("status").filter(has_text="Ingested 1: 1 new")).to_be_visible()
+
+    refs.fill("https://www.youtube.com/playlist?list=PL-not-a-video")
+    admin_page.get_by_role("button", name="Add and enqueue").click()
+    expect(admin_page.get_by_role("alert")).to_contain_text(
+        "Playlist and channel URLs are not supported here."
+    )
+
+
 def test_queue_polling_resumes_as_soon_as_inspection_closes(admin_page: Page) -> None:
     details = admin_page.locator('[data-job-details="fetch_transcript"]')
     details.locator("summary").click()

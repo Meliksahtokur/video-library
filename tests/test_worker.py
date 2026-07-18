@@ -479,12 +479,32 @@ def test_ingest_rejects_a_reference_it_cannot_normalize(storage: Storage) -> Non
         ingest_refs(storage, ["https://example.com/not-a-video"])
 
 
+def test_ingest_validates_the_whole_batch_before_writing(storage: Storage) -> None:
+    with pytest.raises(SourceRefError):
+        ingest_refs(storage, ["aaaaaaaaaaa", "https://example.com/not-a-video"])
+
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute("SELECT count(*) FROM videos")
+        assert cur.fetchone() == (0,)
+        cur.execute("SELECT count(*) FROM playlists")
+        assert cur.fetchone() == (0,)
+
+
 def test_normalize_video_ref_handles_the_url_shapes() -> None:
     for ref in (
         "https://www.youtube.com/watch?v=aaaaaaaaaaa&t=42",
         "https://youtu.be/aaaaaaaaaaa",
         "https://www.youtube.com/shorts/aaaaaaaaaaa",
         "https://www.youtube.com/live/aaaaaaaaaaa",
+        "https://www.youtube-nocookie.com/embed/aaaaaaaaaaa?rel=0",
+        "https://music.youtube.com/watch?feature=share&v=aaaaaaaaaaa",
+        "www.youtube.com/watch?si=tracking&v=aaaaaaaaaaa",
+        "<https://youtu.be/aaaaaaaaaaa?si=tracking>",
         "aaaaaaaaaaa",
     ):
         assert normalize_video_ref(ref) == "aaaaaaaaaaa"
+
+
+def test_normalize_video_ref_rejects_non_youtube_urls_with_a_video_parameter() -> None:
+    with pytest.raises(SourceRefError, match="individual YouTube video URL"):
+        normalize_video_ref("https://example.com/watch?v=aaaaaaaaaaa")

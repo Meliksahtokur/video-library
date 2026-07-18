@@ -1,6 +1,9 @@
 <section id="queue-panel" class="queue-section" aria-labelledby="queue-heading"
          hx-get="/admin/queue" hx-trigger="every 3s, queueRefresh" hx-swap="outerHTML">
-  {% if message %}<p class="action-message" role="status">{{ message }}</p>{% endif %}
+  {% if message %}
+    <p class="action-message{% if message_is_error %} action-message-error{% endif %}"
+       role="{% if message_is_error %}alert{% else %}status{% endif %}">{{ message }}</p>
+  {% endif %}
   <div class="refresh-paused" data-refresh-paused hidden role="status">
     <span>Live refresh paused while inspecting</span>
     <button type="button" class="text-button" data-refresh-queue>Refresh now</button>

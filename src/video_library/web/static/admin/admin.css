@@ -52,6 +52,7 @@
 .job-table th { color: var(--muted); text-transform: uppercase; }
 .text-button { padding: 0; color: var(--accent); background: transparent; font-size: .7rem; }
 .action-message { margin: 0 0 1rem; border-left: 3px solid var(--accent); border-radius: .2rem .6rem .6rem .2rem; padding: .75rem 1rem; background: var(--accent-soft); }
+.action-message-error { border-left-color: #b42318; background: #fef3f2; color: #7a271a; }
 .metrics-section { min-width: 0; }
 .chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .chart-card canvas { display: block; width: 100%; height: 14rem; }

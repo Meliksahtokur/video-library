@@ -280,6 +280,7 @@ def create_app(dsn: str | None = None) -> FastAPI:
         conn: psycopg.Connection[Any],
         *,
         message: str | None = None,
+        message_is_error: bool = False,
     ) -> HTMLResponse:
         return templates.TemplateResponse(
             request=request,
@@ -288,6 +289,7 @@ def create_app(dsn: str | None = None) -> FastAPI:
                 "status": read_queue_status(conn),
                 "service": worker_service_status(),
                 "message": message,
+                "message_is_error": message_is_error,
             },
         )
 
@@ -326,7 +328,12 @@ def create_app(dsn: str | None = None) -> FastAPI:
         try:
             report = ingest_refs(Storage(conn), refs.splitlines())
         except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from error
+            return queue_fragment(
+                request,
+                conn,
+                message=str(error),
+                message_is_error=True,
+            )
         message = (
             f"Ingested {report.seen}: {report.new} new, "
             f"{report.already_present} already present."

@@ -98,6 +98,24 @@ def test_ingest_enqueues_both_cheap_jobs_and_is_idempotent(
         assert cur.fetchall() == [("fetch_metadata", 2), ("fetch_transcript", 2)]
 
 
+def test_ingest_shows_a_visible_validation_error_without_writing(
+    admin_client: TestClient, conn: psycopg.Connection[Any]
+) -> None:
+    videos_before = _count(conn, "videos")
+    playlists_before = _count(conn, "playlists")
+
+    response = admin_client.post(
+        "/admin/ingest",
+        data={"refs": "https://www.youtube.com/playlist?list=PL-not-a-video"},
+    )
+
+    assert response.status_code == 200
+    assert 'role="alert"' in response.text
+    assert "Playlist and channel URLs are not supported here." in response.text
+    assert _count(conn, "videos") == videos_before
+    assert _count(conn, "playlists") == playlists_before
+
+
 def test_reenrich_uses_latest_hash_once_and_never_executes_it(
     admin_client: TestClient, conn: psycopg.Connection[Any], storage: Storage
 ) -> None:
