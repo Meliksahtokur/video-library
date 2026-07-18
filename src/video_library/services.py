@@ -136,6 +136,35 @@ def ingest_refs(storage: Storage, refs: Iterable[str], *, source_ref: str = LINK
     return report
 
 
+def enqueue_reenrich(storage: Storage, video_id: int) -> bool:
+    """Queue enrichment for the newest transcript, without executing it."""
+    transcript = storage.latest_transcript(video_id)
+    if transcript is None:
+        return False
+    return (
+        storage.enqueue(
+            job_type=ENRICH_VIDEO,
+            subject_type=SUBJECT_VIDEO,
+            subject_id=video_id,
+            input_hash=transcript.transcript_hash,
+        )
+        is not None
+    )
+
+
+def enqueue_metadata_backfill(storage: Storage) -> int:
+    """Queue metadata work for every video whose publisher is still unknown."""
+    queued = 0
+    for video_id in storage.video_ids_missing_channel_title():
+        job_id = storage.enqueue(
+            job_type=FETCH_METADATA,
+            subject_type=SUBJECT_VIDEO,
+            subject_id=video_id,
+        )
+        queued += job_id is not None
+    return queued
+
+
 def sync_source(
     storage: Storage,
     provider: DiscoveryProvider,

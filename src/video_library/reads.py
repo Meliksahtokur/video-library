@@ -8,9 +8,14 @@ inputs to these functions and serializes their plain-data results.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import timedelta
 from typing import Any
 
 import psycopg
+from psycopg.rows import dict_row
+
+from video_library.models import JobState
+from video_library.storage import ADMIN_JOB_TYPES, Storage
 
 # Content facets live in the LLM artifact; publisher is the deterministic layer on
 # the videos row (taxonomy.md §0). Both are filterable, so both are FACETS, but they
@@ -19,6 +24,12 @@ CONTENT_FACETS = ("topic", "level", "purpose", "content_type", "language")
 FACETS = (*CONTENT_FACETS, "publisher")
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
+HEARTBEAT_STALE_AFTER = timedelta(seconds=90)
+METRICS_WINDOW = timedelta(minutes=60)
+METRICS_BUCKET_MINUTES = 5
+
+QUEUE_ORDER = ("fetch_transcript", "fetch_metadata", "enrich_video")
+JOB_STATES = tuple(state.value for state in JobState)
 
 _LATEST_SUMMARIES = """
     SELECT DISTINCT ON (video_id)
@@ -50,6 +61,217 @@ def library_stats(conn: psycopg.Connection[Any]) -> dict[str, int]:
         "transcripts": row[1],
         "summaries": row[2],
         "pending_jobs": row[3],
+    }
+
+
+def queue_status(conn: psycopg.Connection[Any]) -> dict[str, Any]:
+    """Return queue detail, circuit state, and worker liveness for the panel."""
+    counts: dict[str, dict[str, int]] = {
+        queue: {state: 0 for state in JOB_STATES} for queue in QUEUE_ORDER
+    }
+    soonest_retry: dict[str, Any] = {queue: None for queue in QUEUE_ORDER}
+    blocked: dict[str, bool] = {queue: False for queue in QUEUE_ORDER}
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT job_type, state::text, count(*),
+                   min(retry_at) FILTER (WHERE state = 'deferred'),
+                   bool_or(
+                       state IN ('deferred', 'failed')
+                       AND error_class IN ('blocked', 'rate_limited')
+                   )
+              FROM jobs
+             WHERE job_type = ANY(%s)
+             GROUP BY job_type, state
+            """,
+            (list(ADMIN_JOB_TYPES),),
+        )
+        for job_type, state, count, retry_at, is_blocked in cur.fetchall():
+            counts[job_type][state] = count
+            if retry_at is not None:
+                current = soonest_retry[job_type]
+                soonest_retry[job_type] = retry_at if current is None else min(current, retry_at)
+            blocked[job_type] = blocked[job_type] or bool(is_blocked)
+
+    jobs_by_queue: dict[str, list[dict[str, Any]]] = {queue: [] for queue in QUEUE_ORDER}
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            WITH ranked AS (
+                SELECT id, job_type, subject_type, subject_id, state::text,
+                       attempt, max_attempts, retry_at, lease_owner,
+                       error_class, error_summary, updated_at,
+                       CASE WHEN state = 'running'
+                            THEN GREATEST(
+                                0, extract(epoch FROM (now() - updated_at))
+                            )::bigint
+                            ELSE NULL END AS running_for_seconds,
+                       row_number() OVER (
+                           PARTITION BY job_type
+                           ORDER BY CASE state
+                                      WHEN 'running' THEN 0
+                                      WHEN 'deferred' THEN 1
+                                      WHEN 'failed' THEN 2
+                                      WHEN 'pending' THEN 3
+                                      ELSE 4
+                                    END,
+                                    updated_at DESC, id DESC
+                       ) AS queue_rank
+                  FROM jobs
+                 WHERE job_type = ANY(%s)
+            )
+            SELECT id, job_type, subject_type, subject_id, state,
+                   attempt, max_attempts, retry_at, lease_owner,
+                   error_class, error_summary, updated_at, running_for_seconds
+              FROM ranked
+             WHERE queue_rank <= 50
+             ORDER BY job_type, queue_rank
+            """,
+            (list(ADMIN_JOB_TYPES),),
+        )
+        for row in cur.fetchall():
+            jobs_by_queue[row["job_type"]].append(dict(row))
+
+    queues = []
+    for queue in QUEUE_ORDER:
+        queue_counts = counts[queue]
+        total = sum(queue_counts.values())
+        finished = queue_counts[JobState.SUCCEEDED.value] + queue_counts[JobState.FAILED.value]
+        queues.append(
+            {
+                "job_type": queue,
+                "counts": queue_counts,
+                "soonest_retry_at": soonest_retry[queue],
+                "blocked": blocked[queue],
+                "total": total,
+                "finished": finished,
+                "jobs": jobs_by_queue[queue],
+            }
+        )
+
+    heartbeats = Storage(conn).read_heartbeats()
+    for heartbeat in heartbeats:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT %s < now() - %s::interval",
+                (heartbeat["last_seen_at"], HEARTBEAT_STALE_AFTER),
+            )
+            row = cur.fetchone()
+        heartbeat["status"] = "stale" if row and row[0] else "up"
+
+    if not heartbeats:
+        worker_status = "down"
+    elif any(item["status"] == "up" for item in heartbeats):
+        worker_status = "up"
+    else:
+        worker_status = "stale"
+
+    return {
+        "queues": queues,
+        "circuit_open": any(blocked.values()),
+        "heartbeats": heartbeats,
+        "worker_status": worker_status,
+        "heartbeat_stale_seconds": int(HEARTBEAT_STALE_AFTER.total_seconds()),
+    }
+
+
+def queue_metrics(conn: psycopg.Connection[Any]) -> dict[str, Any]:
+    """Return one hour of simple queue and token metrics for local charts."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            WITH bounds AS (
+                SELECT date_trunc('minute', now())
+                       - (extract(minute FROM now())::int %% %s) * interval '1 minute'
+                       AS bucket_end
+            ), buckets AS (
+                SELECT generate_series(
+                    bucket_end - %s::interval + %s::interval,
+                    bucket_end,
+                    %s::interval
+                ) AS bucket
+                  FROM bounds
+            ), job_totals AS (
+                SELECT date_bin(%s::interval, updated_at, timestamptz '2000-01-01') AS bucket,
+                       count(*) FILTER (WHERE state = 'succeeded') AS succeeded,
+                       count(*) FILTER (WHERE state = 'failed') AS failed
+                  FROM jobs, bounds
+                 WHERE updated_at >= bucket_end - %s::interval
+                   AND job_type = ANY(%s)
+                 GROUP BY 1
+            ), token_totals AS (
+                SELECT date_bin(%s::interval, created_at, timestamptz '2000-01-01') AS bucket,
+                       COALESCE(sum(output_tokens), 0)::bigint AS output_tokens
+                  FROM artifacts, bounds
+                 WHERE created_at >= bucket_end - %s::interval
+                 GROUP BY 1
+            )
+            SELECT buckets.bucket,
+                   COALESCE(job_totals.succeeded, 0),
+                   COALESCE(job_totals.failed, 0),
+                   COALESCE(token_totals.output_tokens, 0)
+              FROM buckets
+              LEFT JOIN job_totals USING (bucket)
+              LEFT JOIN token_totals USING (bucket)
+             ORDER BY buckets.bucket
+            """,
+            (
+                METRICS_BUCKET_MINUTES,
+                METRICS_WINDOW,
+                timedelta(minutes=METRICS_BUCKET_MINUTES),
+                timedelta(minutes=METRICS_BUCKET_MINUTES),
+                timedelta(minutes=METRICS_BUCKET_MINUTES),
+                METRICS_WINDOW,
+                list(ADMIN_JOB_TYPES),
+                timedelta(minutes=METRICS_BUCKET_MINUTES),
+                METRICS_WINDOW,
+            ),
+        )
+        bucket_rows = cur.fetchall()
+
+        cur.execute(
+            """
+            SELECT job_type, state::text, count(*)
+              FROM jobs
+             WHERE job_type = ANY(%s)
+             GROUP BY job_type, state
+            """,
+            (list(ADMIN_JOB_TYPES),),
+        )
+        depth_rows = cur.fetchall()
+
+    queue_depth = {
+        queue: {state: 0 for state in JOB_STATES} for queue in QUEUE_ORDER
+    }
+    for job_type, state, count in depth_rows:
+        queue_depth[job_type][state] = count
+
+    buckets = [
+        {
+            "bucket": bucket,
+            "succeeded": succeeded,
+            "failed": failed,
+            "output_tokens": output_tokens,
+        }
+        for bucket, succeeded, failed, output_tokens in bucket_rows
+    ]
+    return {
+        "window_minutes": int(METRICS_WINDOW.total_seconds() // 60),
+        "bucket_minutes": METRICS_BUCKET_MINUTES,
+        "throughput": [
+            {"bucket": item["bucket"], "succeeded": item["succeeded"]}
+            for item in buckets
+        ],
+        "queue_depth": queue_depth,
+        "outcomes": {
+            "succeeded": sum(item["succeeded"] for item in buckets),
+            "failed": sum(item["failed"] for item in buckets),
+        },
+        "token_spend": [
+            {"bucket": item["bucket"], "output_tokens": item["output_tokens"]}
+            for item in buckets
+        ],
     }
 
 

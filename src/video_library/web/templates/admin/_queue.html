@@ -1,0 +1,85 @@
+<section id="queue-panel" class="queue-section" aria-labelledby="queue-heading"
+         hx-get="/admin/queue" hx-trigger="every 3s" hx-swap="outerHTML">
+  {% if message %}<p class="action-message" role="status">{{ message }}</p>{% endif %}
+  <div class="section-heading">
+    <div>
+      <p class="panel-kicker">Live database state</p>
+      <h2 id="queue-heading">Queues</h2>
+    </div>
+    <div class="status-badges">
+      <span class="status-badge status-{{ status.worker_status }}">Worker {{ status.worker_status }}</span>
+      <span class="status-badge {% if status.circuit_open %}status-blocked{% else %}status-clear{% endif %}">
+        Circuit {% if status.circuit_open %}open{% else %}clear{% endif %}
+      </span>
+    </div>
+  </div>
+
+  {% if status.heartbeats %}
+    <ul class="heartbeat-list" aria-label="Worker heartbeats">
+    {% for worker in status.heartbeats %}
+      <li><span class="status-dot status-{{ worker.status }}"></span>
+        <strong>{{ worker.worker_id }}</strong> · {{ worker.status }} ·
+        {{ worker.queue or "idle" }} · {{ worker.note or "no note" }} ·
+        <time datetime="{{ worker.last_seen_at.isoformat() }}">{{ worker.last_seen_at }}</time>
+      </li>
+    {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">No worker heartbeat has been recorded.</p>
+  {% endif %}
+
+  <div class="queue-grid">
+  {% for queue in status.queues %}
+    <article class="panel queue-card {% if queue.blocked %}queue-card-blocked{% endif %}">
+      <header class="queue-card-header">
+        <div>
+          <p class="panel-kicker">{{ queue.finished }} / {{ queue.total }} terminal</p>
+          <h3>{{ queue.job_type | replace('_', ' ') | title }}</h3>
+        </div>
+        <span class="status-badge {% if queue.blocked %}status-blocked{% else %}status-clear{% endif %}">
+          {% if queue.blocked %}blocked{% else %}clear{% endif %}
+        </span>
+      </header>
+      <dl class="queue-counts">
+      {% for state, count in queue.counts.items() %}
+        <div><dt>{{ state }}</dt><dd>{{ count }}</dd></div>
+      {% endfor %}
+      </dl>
+      <p class="retry-line">Soonest retry: {{ queue.soonest_retry_at or "none" }}</p>
+      <form hx-post="/admin/queue/reset" hx-target="#queue-panel" hx-swap="outerHTML"
+            hx-confirm="Move deferred and failed {{ queue.job_type }} jobs to due now?">
+        <input type="hidden" name="queue" value="{{ queue.job_type }}">
+        <button type="submit" class="secondary-button">Reset queue to due</button>
+      </form>
+
+      <details class="job-details">
+        <summary>Inspect jobs ({{ queue.total }})</summary>
+        {% if queue.jobs %}
+        <div class="job-table-wrap">
+          <table class="job-table">
+            <thead><tr><th>Subject</th><th>State</th><th>Attempt</th><th>Retry / elapsed</th><th>Error</th><th>Action</th></tr></thead>
+            <tbody>
+            {% for job in queue.jobs %}
+              <tr>
+                <td>{{ job.subject_type }} #{{ job.subject_id }}</td>
+                <td>{{ job.state }}</td>
+                <td>{{ job.attempt }} / {{ job.max_attempts }}</td>
+                <td>{% if job.running_for_seconds is not none %}{{ job.running_for_seconds }}s running{% else %}{{ job.retry_at }}{% endif %}</td>
+                <td>{{ job.error_class or "—" }}{% if job.error_summary %}: {{ job.error_summary }}{% endif %}</td>
+                <td>
+                  <form hx-post="/admin/videos/{{ job.subject_id }}/reenrich"
+                        hx-target="#queue-panel" hx-swap="outerHTML">
+                    <button type="submit" class="text-button">Re-enrich</button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}<p class="muted">No jobs in this queue.</p>{% endif %}
+      </details>
+    </article>
+  {% endfor %}
+  </div>
+</section>

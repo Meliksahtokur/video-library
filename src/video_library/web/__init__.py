@@ -1,16 +1,21 @@
-"""Local, read-only HTTP facade for the video library."""
+"""Local HTTP facade for the public viewer and separate control panel."""
 
 from __future__ import annotations
 
+import asyncio
+import ipaddress
+import os
+import shutil
 from collections.abc import Generator
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import parse_qs, urlsplit
 
 import markdown as markdown_lib
 import psycopg
 from markupsafe import Markup
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -20,6 +25,14 @@ from video_library.reads import facet_values as read_facet_values
 from video_library.reads import get_video_detail as read_video_detail
 from video_library.reads import library_stats as read_library_stats
 from video_library.reads import list_videos as read_videos
+from video_library.reads import queue_metrics as read_queue_metrics
+from video_library.reads import queue_status as read_queue_status
+from video_library.services import (
+    enqueue_metadata_backfill,
+    enqueue_reenrich,
+    ingest_refs,
+)
+from video_library.storage import Storage
 
 WEB_ROOT = Path(__file__).parent
 templates = Jinja2Templates(directory=WEB_ROOT / "templates")
@@ -62,6 +75,98 @@ def get_connection(request: Request) -> Generator[psycopg.Connection[Any]]:
 
 
 Connection = Annotated[psycopg.Connection[Any], Depends(get_connection)]
+
+
+def get_write_connection(request: Request) -> Generator[psycopg.Connection[Any]]:
+    """Open the short transaction used by an admin mutation."""
+    dsn = request.app.state.dsn or db.dsn_from_env()
+    with db.connect(dsn) as conn:
+        yield conn
+
+
+WriteConnection = Annotated[psycopg.Connection[Any], Depends(get_write_connection)]
+
+
+def _is_loopback_hostname(hostname: str | None) -> bool:
+    if not hostname:
+        return False
+    if hostname.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        return False
+
+
+def require_loopback(request: Request, *, check_origin: bool) -> None:
+    """Enforce the localhost trust boundary for sensitive admin requests."""
+    host = urlsplit(f"//{request.headers.get('host', '')}").hostname
+    if not _is_loopback_hostname(host):
+        raise HTTPException(status_code=403, detail="Admin requests require a loopback Host")
+
+    origin = request.headers.get("origin")
+    if check_origin and origin and not _is_loopback_hostname(urlsplit(origin).hostname):
+        raise HTTPException(status_code=403, detail="Admin writes require a loopback Origin")
+
+
+async def _form_field(request: Request, name: str) -> str:
+    content_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if content_type != "application/x-www-form-urlencoded":
+        raise HTTPException(status_code=415, detail="Expected a URL-encoded form")
+    values = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
+    return values.get(name, [""])[0]
+
+
+async def _stream_process(command: list[str]):
+    process = await asyncio.create_subprocess_exec(
+        *command,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    assert process.stdout is not None
+    try:
+        while line := await process.stdout.readline():
+            yield line.decode("utf-8", errors="replace").rstrip("\r\n")
+        await process.wait()
+    finally:
+        if process.returncode is None:
+            process.terminate()
+            try:
+                await asyncio.wait_for(process.wait(), timeout=1)
+            except TimeoutError:
+                process.kill()
+                await process.wait()
+
+
+async def stream_worker_logs():
+    """Follow the daemon journal, falling back to the configured local log."""
+    journalctl = shutil.which("journalctl")
+    if journalctl:
+        yielded = False
+        async for line in _stream_process(
+            [journalctl, "--user", "-u", "video-library-worker", "-f", "-n", "50", "-o", "cat"]
+        ):
+            yielded = True
+            yield f"data: {line}\n\n"
+        if yielded:
+            return
+
+    log_path = Path(
+        os.environ.get(
+            "VIDEO_LIBRARY_WORKER_LOG",
+            Path.home() / ".local" / "state" / "video-library" / "worker.log",
+        )
+    )
+    yield "event: notice\ndata: journald unavailable; using the worker log fallback\n\n"
+    if not log_path.is_file():
+        yield "event: notice\ndata: worker log fallback is not available\n\n"
+        return
+    tail = shutil.which("tail")
+    if tail is None:
+        yield "event: notice\ndata: log tail command is not available\n\n"
+        return
+    async for line in _stream_process([tail, "-F", "-n", "50", str(log_path)]):
+        yield f"data: {line}\n\n"
 
 
 def create_app(dsn: str | None = None) -> FastAPI:
@@ -156,6 +261,82 @@ def create_app(dsn: str | None = None) -> FastAPI:
             name="detail.html",
             context={"video": video},
         )
+
+    def queue_fragment(
+        request: Request,
+        conn: psycopg.Connection[Any],
+        *,
+        message: str | None = None,
+    ) -> HTMLResponse:
+        return templates.TemplateResponse(
+            request=request,
+            name="admin/_queue.html",
+            context={"status": read_queue_status(conn), "message": message},
+        )
+
+    @app.get("/admin", response_class=HTMLResponse)
+    def admin_page(request: Request, conn: Connection) -> HTMLResponse:
+        return templates.TemplateResponse(
+            request=request,
+            name="admin/dashboard.html",
+            context={"status": read_queue_status(conn)},
+        )
+
+    @app.get("/admin/queue", response_class=HTMLResponse)
+    def admin_queue(request: Request, conn: Connection) -> HTMLResponse:
+        return queue_fragment(request, conn)
+
+    @app.get("/admin/metrics")
+    def admin_metrics(conn: Connection) -> dict[str, Any]:
+        return read_queue_metrics(conn)
+
+    @app.get("/admin/logs")
+    def admin_logs(request: Request) -> StreamingResponse:
+        require_loopback(request, check_origin=False)
+        return StreamingResponse(
+            stream_worker_logs(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/admin/ingest", response_class=HTMLResponse)
+    async def admin_ingest(request: Request, conn: WriteConnection) -> HTMLResponse:
+        require_loopback(request, check_origin=True)
+        refs = await _form_field(request, "refs")
+        try:
+            report = ingest_refs(Storage(conn), refs.splitlines())
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        message = (
+            f"Ingested {report.seen}: {report.new} new, "
+            f"{report.already_present} already present."
+        )
+        return queue_fragment(request, conn, message=message)
+
+    @app.post("/admin/videos/{video_id}/reenrich", response_class=HTMLResponse)
+    def admin_reenrich(
+        request: Request, video_id: int, conn: WriteConnection
+    ) -> HTMLResponse:
+        require_loopback(request, check_origin=True)
+        queued = enqueue_reenrich(Storage(conn), video_id)
+        message = "Enrichment queued." if queued else "No new enrichment job was queued."
+        return queue_fragment(request, conn, message=message)
+
+    @app.post("/admin/metadata/backfill", response_class=HTMLResponse)
+    def admin_metadata_backfill(request: Request, conn: WriteConnection) -> HTMLResponse:
+        require_loopback(request, check_origin=True)
+        count = enqueue_metadata_backfill(Storage(conn))
+        return queue_fragment(request, conn, message=f"Queued {count} metadata jobs.")
+
+    @app.post("/admin/queue/reset", response_class=HTMLResponse)
+    async def admin_queue_reset(request: Request, conn: WriteConnection) -> HTMLResponse:
+        require_loopback(request, check_origin=True)
+        queue = await _form_field(request, "queue")
+        try:
+            count = Storage(conn).mark_queue_due(queue)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return queue_fragment(request, conn, message=f"Moved {count} {queue} jobs to due.")
 
     return app
 

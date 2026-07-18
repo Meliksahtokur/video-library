@@ -31,6 +31,7 @@ from video_library.models import (
 )
 
 DEFAULT_LEASE = timedelta(minutes=15)
+ADMIN_JOB_TYPES = frozenset({"fetch_transcript", "fetch_metadata", "enrich_video"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,6 +263,12 @@ class Storage:
                 """,
                 (title, channel_title, channel_id, video_id),
             )
+
+    def video_ids_missing_channel_title(self) -> list[int]:
+        """Return metadata-backfill subjects in stable order."""
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT id FROM videos WHERE channel_title IS NULL ORDER BY id")
+            return [row[0] for row in cur.fetchall()]
 
     def get_video_state(self, video_id: int) -> VideoState | None:
         with self._conn.cursor() as cur:
@@ -759,6 +766,57 @@ class Storage:
                    AND (%s::bigint IS NULL OR id <> %s)
                 """,
                 (retry_in, error_class.value, job_type, exclude_job_id, exclude_job_id),
+            )
+            return cur.rowcount
+
+    def mark_queue_due(self, job_type: str) -> int:
+        """Re-open retryable terminal work for one known queue.
+
+        Terminal history can contain several failed rows for one work identity,
+        and an older failed row may coexist with a newer active job. At most the
+        newest retry candidate per identity is re-opened; work that is already
+        active and older terminal history are left alone so the active-job
+        identity constraint remains true.
+        """
+        if job_type not in ADMIN_JOB_TYPES:
+            known = ", ".join(sorted(ADMIN_JOB_TYPES))
+            raise ValueError(f"job_type must be one of: {known}")
+
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                WITH candidates AS (
+                    SELECT DISTINCT ON (
+                               target.job_type, target.subject_type,
+                               target.subject_id, target.input_hash
+                           ) target.id
+                      FROM jobs target
+                     WHERE target.job_type = %s
+                       AND target.state IN ('deferred', 'failed')
+                       AND NOT EXISTS (
+                           SELECT 1
+                             FROM jobs active
+                            WHERE active.id <> target.id
+                              AND active.job_type = target.job_type
+                              AND active.subject_type = target.subject_type
+                              AND active.subject_id = target.subject_id
+                              AND active.input_hash = target.input_hash
+                              AND active.state IN ('pending', 'running', 'deferred')
+                       )
+                     ORDER BY target.job_type, target.subject_type,
+                              target.subject_id, target.input_hash,
+                              target.updated_at DESC, target.id DESC
+                )
+                UPDATE jobs target
+                   SET state = 'pending',
+                       retry_at = now(),
+                       lease_owner = NULL,
+                       lease_expires_at = NULL,
+                       updated_at = now()
+                  FROM candidates
+                 WHERE target.id = candidates.id
+                """,
+                (job_type,),
             )
             return cur.rowcount
 

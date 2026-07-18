@@ -1,0 +1,322 @@
+"""Control-panel writes and observability against real PostgreSQL."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator, Generator
+from typing import Any
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+
+from video_library import web
+from video_library.fakes import segments
+from video_library.models import DiscoveredVideo, TranscriptResult, TranscriptStatus
+from video_library.reads import queue_metrics, queue_status
+from video_library.storage import Storage
+from video_library.web import create_app, get_connection, get_write_connection
+
+pytestmark = pytest.mark.postgres
+
+
+def _count(conn: psycopg.Connection[Any], table: str) -> int:
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT count(*) FROM {table}")  # noqa: S608 - fixed test literals
+        row = cur.fetchone()
+    assert row is not None
+    return row[0]
+
+
+def _channel_titles(conn: psycopg.Connection[Any]) -> list[str | None]:
+    with conn.cursor() as cur:
+        cur.execute("SELECT channel_title FROM videos ORDER BY id")
+        return [row[0] for row in cur.fetchall()]
+
+
+def _write_invariants(conn: psycopg.Connection[Any]) -> tuple[int, list[str | None]]:
+    return _count(conn, "artifacts"), _channel_titles(conn)
+
+
+def _seed_video(
+    storage: Storage,
+    youtube_id: str,
+    *,
+    channel_title: str | None = None,
+) -> int:
+    video_id, created = storage.upsert_video(
+        DiscoveredVideo(youtube_video_id=youtube_id, channel_title=channel_title)
+    )
+    assert created
+    return video_id
+
+
+def _save_transcript(storage: Storage, video_id: int) -> str:
+    result = TranscriptResult(
+        status=TranscriptStatus.FOUND,
+        provider="admin-test",
+        provider_version="1",
+        language="en",
+        is_generated=False,
+        segments=segments("control panel transcript"),
+    )
+    storage.save_transcript(video_id=video_id, result=result)
+    assert result.transcript_hash is not None
+    return result.transcript_hash
+
+
+@pytest.fixture
+def admin_client(conn: psycopg.Connection[Any]) -> Generator[TestClient]:
+    app = create_app("unused-when-overridden")
+
+    def same_test_connection() -> Generator[psycopg.Connection[Any]]:
+        yield conn
+
+    app.dependency_overrides[get_connection] = same_test_connection
+    app.dependency_overrides[get_write_connection] = same_test_connection
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        yield client
+
+
+def test_ingest_enqueues_both_cheap_jobs_and_is_idempotent(
+    admin_client: TestClient, conn: psycopg.Connection[Any]
+) -> None:
+    before = _write_invariants(conn)
+    refs = "aaaaaaaaaaa\nbbbbbbbbbbb"
+
+    first = admin_client.post("/admin/ingest", data={"refs": refs})
+    assert first.status_code == 200
+    assert "Ingested 2: 2 new, 0 already present." in first.text
+    assert _write_invariants(conn) == (before[0], [None, None])
+
+    second = admin_client.post("/admin/ingest", data={"refs": refs})
+    assert second.status_code == 200
+    assert "Ingested 2: 0 new, 2 already present." in second.text
+    assert _write_invariants(conn) == (before[0], [None, None])
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT job_type, count(*) FROM jobs GROUP BY job_type ORDER BY job_type")
+        assert cur.fetchall() == [("fetch_metadata", 2), ("fetch_transcript", 2)]
+
+
+def test_reenrich_uses_latest_hash_once_and_never_executes_it(
+    admin_client: TestClient, conn: psycopg.Connection[Any], storage: Storage
+) -> None:
+    video_id = _seed_video(storage, "ccccccccccc")
+    transcript_hash = _save_transcript(storage, video_id)
+    before = _write_invariants(conn)
+
+    first = admin_client.post(f"/admin/videos/{video_id}/reenrich")
+    assert first.status_code == 200
+    assert "Enrichment queued." in first.text
+    assert _write_invariants(conn) == before
+
+    second = admin_client.post(f"/admin/videos/{video_id}/reenrich")
+    assert second.status_code == 200
+    assert "No new enrichment job was queued." in second.text
+    assert _write_invariants(conn) == before
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT job_type, input_hash, count(*) FROM jobs GROUP BY job_type, input_hash"
+        )
+        assert cur.fetchone() == ("enrich_video", transcript_hash, 1)
+
+
+def test_metadata_backfill_only_enqueues_missing_publishers(
+    admin_client: TestClient, conn: psycopg.Connection[Any], storage: Storage
+) -> None:
+    missing_one = _seed_video(storage, "ddddddddddd")
+    missing_two = _seed_video(storage, "eeeeeeeeeee")
+    _seed_video(storage, "fffffffffff", channel_title="Known Publisher")
+    before = _write_invariants(conn)
+
+    response = admin_client.post("/admin/metadata/backfill")
+    assert response.status_code == 200
+    assert "Queued 2 metadata jobs." in response.text
+    assert _write_invariants(conn) == before
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT subject_id FROM jobs WHERE job_type = 'fetch_metadata' ORDER BY subject_id")
+        assert [row[0] for row in cur.fetchall()] == [missing_one, missing_two]
+
+
+def test_queue_reset_moves_known_failed_and_deferred_jobs_to_due(
+    admin_client: TestClient, conn: psycopg.Connection[Any], storage: Storage
+) -> None:
+    first_video = _seed_video(storage, "ggggggggggg")
+    second_video = _seed_video(storage, "hhhhhhhhhhh")
+    first_job = storage.enqueue(
+        job_type="fetch_transcript", subject_type="video", subject_id=first_video
+    )
+    second_job = storage.enqueue(
+        job_type="fetch_transcript", subject_type="video", subject_id=second_video
+    )
+    assert first_job is not None and second_job is not None
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE jobs
+               SET state = CASE WHEN id = %s THEN 'deferred'::job_state ELSE 'failed'::job_state END,
+                   retry_at = now() + interval '6 hours', error_class = 'blocked'
+             WHERE id IN (%s, %s)
+            """,
+            (first_job, first_job, second_job),
+        )
+    before = _write_invariants(conn)
+
+    response = admin_client.post("/admin/queue/reset", data={"queue": "fetch_transcript"})
+    assert response.status_code == 200
+    assert "Moved 2 fetch_transcript jobs to due." in response.text
+    assert _write_invariants(conn) == before
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT state::text, retry_at <= now() FROM jobs WHERE id IN (%s, %s) ORDER BY id",
+            (first_job, second_job),
+        )
+        assert cur.fetchall() == [("pending", True), ("pending", True)]
+
+    bogus = admin_client.post("/admin/queue/reset", data={"queue": "bogus"})
+    assert bogus.status_code == 400
+    assert _write_invariants(conn) == before
+
+
+def test_queue_reset_reopens_only_newest_terminal_history(storage: Storage) -> None:
+    video_id = _seed_video(storage, "lllllllllll")
+    first = storage.enqueue(job_type="enrich_video", subject_type="video", subject_id=video_id)
+    assert first is not None
+    with storage._conn.cursor() as cur:  # noqa: SLF001 - construct terminal history
+        cur.execute("UPDATE jobs SET state = 'failed' WHERE id = %s", (first,))
+    second = storage.enqueue(job_type="enrich_video", subject_type="video", subject_id=video_id)
+    assert second is not None
+    with storage._conn.cursor() as cur:  # noqa: SLF001 - construct terminal history
+        cur.execute("UPDATE jobs SET state = 'failed' WHERE id = %s", (second,))
+
+    assert storage.mark_queue_due("enrich_video") == 1
+    with storage._conn.cursor() as cur:  # noqa: SLF001 - assert exact history state
+        cur.execute("SELECT id, state::text FROM jobs ORDER BY id")
+        assert cur.fetchall() == [(first, "failed"), (second, "pending")]
+
+
+def test_queue_status_reports_open_circuit_and_stale_worker(
+    conn: psycopg.Connection[Any], storage: Storage
+) -> None:
+    video_id = _seed_video(storage, "iiiiiiiiiii")
+    job_id = storage.enqueue(
+        job_type="fetch_transcript", subject_type="video", subject_id=video_id
+    )
+    assert job_id is not None
+    storage.upsert_heartbeat("stale-worker", queue="fetch_transcript", note="polling")
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE jobs SET state = 'deferred', error_class = 'blocked' WHERE id = %s",
+            (job_id,),
+        )
+        cur.execute(
+            "UPDATE worker_heartbeats SET last_seen_at = now() - interval '10 minutes' "
+            "WHERE worker_id = 'stale-worker'"
+        )
+
+    status = queue_status(conn)
+    assert status["circuit_open"] is True
+    assert status["worker_status"] == "stale"
+    assert status["heartbeats"][0]["status"] == "stale"
+    transcript_queue = next(
+        queue for queue in status["queues"] if queue["job_type"] == "fetch_transcript"
+    )
+    assert transcript_queue["blocked"] is True
+    assert transcript_queue["counts"]["deferred"] == 1
+
+
+def test_queue_metrics_has_chart_ready_shape(
+    conn: psycopg.Connection[Any], storage: Storage
+) -> None:
+    video_id = _seed_video(storage, "jjjjjjjjjjj")
+    job_id = storage.enqueue(job_type="enrich_video", subject_type="video", subject_id=video_id)
+    assert job_id is not None
+    storage.complete(job_id)
+    storage.save_artifact(
+        video_id=video_id,
+        artifact_type="summary",
+        input_hash="admin-metric-input",
+        model="test-model",
+        provider="test-provider",
+        prompt_version="test-prompt",
+        schema_version="test-schema",
+        taxonomy_version="test-taxonomy",
+        output={"summary_short": "Synthetic test output"},
+        output_tokens=37,
+    )
+
+    metrics = queue_metrics(conn)
+    assert set(metrics) == {
+        "window_minutes",
+        "bucket_minutes",
+        "throughput",
+        "queue_depth",
+        "outcomes",
+        "token_spend",
+    }
+    assert metrics["window_minutes"] == 60
+    assert len(metrics["throughput"]) == 12
+    assert len(metrics["token_spend"]) == 12
+    assert set(metrics["queue_depth"]) == {
+        "fetch_transcript",
+        "fetch_metadata",
+        "enrich_video",
+    }
+    assert metrics["queue_depth"]["enrich_video"]["succeeded"] == 1
+    assert metrics["outcomes"]["succeeded"] == 1
+    assert sum(item["output_tokens"] for item in metrics["token_spend"]) == 37
+
+
+def test_admin_dashboard_is_separate_and_uses_only_local_assets(
+    admin_client: TestClient,
+) -> None:
+    dashboard = admin_client.get("/admin")
+    assert dashboard.status_code == 200
+    assert 'hx-trigger="every 3s"' in dashboard.text
+    assert "hx-confirm=" in dashboard.text
+    assert "/static/admin/chart.min.js" in dashboard.text
+    assert "/static/admin/admin.js" in dashboard.text
+    assert "cdn" not in dashboard.text.lower()
+
+    public = admin_client.get("/")
+    assert public.status_code == 200
+    assert "/static/admin/admin.js" not in public.text
+    assert "/static/admin/chart.min.js" not in public.text
+
+
+def test_non_loopback_origin_and_host_are_forbidden(
+    admin_client: TestClient, conn: psycopg.Connection[Any]
+) -> None:
+    before = _write_invariants(conn)
+    origin = admin_client.post(
+        "/admin/ingest",
+        data={"refs": "kkkkkkkkkkk"},
+        headers={"Origin": "https://example.invalid"},
+    )
+    assert origin.status_code == 403
+    assert _write_invariants(conn) == before
+
+    host = admin_client.post(
+        "/admin/metadata/backfill",
+        headers={"Host": "example.invalid"},
+    )
+    assert host.status_code == 403
+    assert _write_invariants(conn) == before
+
+
+def test_logs_endpoint_is_sse_and_loopback_guarded(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def finite_log_stream() -> AsyncGenerator[str, None]:
+        yield "data: synthetic daemon line\n\n"
+
+    monkeypatch.setattr(web, "stream_worker_logs", finite_log_stream)
+    response = admin_client.get("/admin/logs")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+
+    forbidden = admin_client.get("/admin/logs", headers={"Host": "example.invalid"})
+    assert forbidden.status_code == 403

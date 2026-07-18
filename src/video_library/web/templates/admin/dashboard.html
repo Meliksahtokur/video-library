@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Control Panel · Video Library{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="{{ url_for('static', path='/admin/admin.css') }}">
+  <script src="{{ url_for('static', path='/admin/chart.min.js') }}" defer></script>
+  <script src="{{ url_for('static', path='/admin/admin.js') }}" defer></script>
+{% endblock %}
+{% block local_badge %}<span class="local-badge admin-local-badge">Local · control panel</span>{% endblock %}
+{% block content %}
+<main class="page-shell admin-shell">
+  <header class="admin-hero">
+    <div>
+      <p class="eyebrow">Operate + observe</p>
+      <h1>Control panel</h1>
+      <p class="lede">Queue work here. The supervised daemon performs every network and LLM task.</p>
+    </div>
+    <a class="viewer-link" href="/">Open read viewer</a>
+  </header>
+
+  <section class="admin-actions" aria-labelledby="actions-heading">
+    <div class="panel ingest-panel">
+      <p class="panel-kicker">Ingest</p>
+      <h2 id="actions-heading">Add videos</h2>
+      <form hx-post="/admin/ingest" hx-target="#queue-panel" hx-swap="outerHTML">
+        <label for="refs">One YouTube URL or ID per line</label>
+        <textarea id="refs" name="refs" rows="6" required></textarea>
+        <button type="submit">Add and enqueue</button>
+      </form>
+    </div>
+    <div class="panel actions-panel">
+      <p class="panel-kicker">Batch actions</p>
+      <h2>Fill the queues</h2>
+      <p class="muted">Requests only mutate PostgreSQL. The daemon performs metadata fetching and enrichment later.</p>
+      <form hx-post="/admin/metadata/backfill" hx-target="#queue-panel" hx-swap="outerHTML"
+            hx-confirm="Queue metadata work for every video missing a publisher?">
+        <button type="submit">Queue metadata backfill</button>
+      </form>
+    </div>
+  </section>
+
+  {% include "admin/_queue.html" %}
+
+  <section class="metrics-section" aria-labelledby="metrics-heading">
+    <div class="section-heading">
+      <div>
+        <p class="panel-kicker">Last 60 minutes</p>
+        <h2 id="metrics-heading">Queue metrics</h2>
+      </div>
+      <span id="metrics-status" class="muted" role="status">Loading metrics…</span>
+    </div>
+    <div class="chart-grid">
+      <article class="panel chart-card"><h3>Throughput</h3><canvas id="throughput-chart"></canvas></article>
+      <article class="panel chart-card"><h3>Current queue depth</h3><canvas id="depth-chart"></canvas></article>
+      <article class="panel chart-card"><h3>Success / fail</h3><canvas id="outcome-chart"></canvas></article>
+      <article class="panel chart-card"><h3>Output tokens</h3><canvas id="tokens-chart"></canvas></article>
+    </div>
+  </section>
+
+  <section class="panel logs-panel" aria-labelledby="logs-heading">
+    <div class="section-heading">
+      <div>
+        <p class="panel-kicker">Daemon</p>
+        <h2 id="logs-heading">Live logs</h2>
+      </div>
+      <button id="toggle-logs" type="button" class="secondary-button">Open log stream</button>
+    </div>
+    <pre id="log-output" class="log-output" hidden aria-live="polite"></pre>
+  </section>
+</main>
+{% endblock %}
