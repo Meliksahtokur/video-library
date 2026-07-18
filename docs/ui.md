@@ -99,9 +99,52 @@ FTS, and that no endpoint performs a write.
 2. **M2 — minimal UI:** server-rendered library grid + detail view (htmx), on localhost.
 3. **M3 — search + facet filter** wired to the API.
 
-## v2 — control panel (deferred)
+## v2 — the control panel (ADR-0011)
 
-A later phase adds write actions over the same façade: trigger `sync`/fetch/enrich,
-show job-queue and block status, and review/freeze taxonomy proposals. These are
-mutations and get their own care (confirmation, the taxonomy-freeze governance gate
-stays a deliberate human action). Not in v1.
+The control panel adds a **write surface** over the same façade, under `/admin`,
+kept separate from the public read viewer so the read surface stays safe to expose.
+Decided in ADR-0011: **the panel manages the queue and observes; it does not
+execute.** Every action is a thin, fast DB mutation mapped to `services`/`storage`;
+the `--once` workers (a cron/systemd timer, ADR-0007) do the actual fetching and
+enriching. htmx + server-rendered HTML, no authored JS. Localhost trust, with a
+confirmation step on costly or irreversible actions.
+
+Delivered in two milestones.
+
+### M1 — operate + observe
+
+- **Add videos:** a form that pastes URLs/IDs or a link list → `POST /admin/ingest`
+  (`ingest_refs`), which creates videos and enqueues `fetch_transcript` +
+  `fetch_metadata`. Returns seen / new / already-present counts.
+- **Put work on the queues (enqueue, do not run):**
+  - `POST /admin/videos/{id}/reenrich` — enqueue an `enrich_video` job (e.g. after
+    a prompt-version bump); the artifact cache key means completed videos are
+    skipped, so this is safe to press.
+  - `POST /admin/metadata/backfill` — enqueue `fetch_metadata` for videos missing a
+    publisher (confirmed: it is a batch that touches YouTube).
+  - `POST /admin/queue/reset` — move deferred/failed jobs of a queue to due
+    (`retry_at = now()`), i.e. clear a block so the next timer tick retries
+    (confirmed).
+- **Queue + block dashboard (read):** `GET /admin/queue` → per-queue job counts by
+  state, the circuit/block status and each deferred job's `retry_at`, refreshed
+  live by an htmx fragment polling every few seconds. This is how the user watches
+  a batch drain and sees a block open/clear.
+
+The execution itself is the existing `worker --once` run by a timer; M1 makes the
+work *ready* and *visible*, it does not run it in the web process.
+
+### M2 — taxonomy review + freeze (governance gate)
+
+- `GET /admin/taxonomy` — the proposal batch: proposed name, occurrence and
+  distinct-video counts, and similar existing nodes, for human judgment.
+- `POST /admin/proposals/{id}/{merge|reject|accept}` — record a review decision.
+- `POST /admin/taxonomy/freeze` — write `taxonomy_nodes` for the accepted set as a
+  new `taxonomy_version`. **Explicit and confirmed, never one click, never
+  automatic** (ADR-0008, `taxonomy.md` §4). The freeze does not rewrite existing
+  artifacts; the next enrichment run earns fresh ones through the version cache key.
+
+### Not in v2
+
+Auth/multi-user, a non-loopback bind, and any authored-JS interaction (which would
+need its own ADR). Execution of long-running work inside the web process is
+explicitly rejected (ADR-0011).
