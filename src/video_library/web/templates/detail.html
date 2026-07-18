@@ -25,8 +25,14 @@
         <p class="summary-short">{{ video.summary_short }}</p>
       </section>
       <section class="reading-block">
-        <h2>Detailed summary</h2>
-        <div class="prose">{{ video.summary_detailed }}</div>
+        <h2>Learning document</h2>
+        {% if video.learning_document %}
+          <div class="prose">{{ video.learning_document | markdown }}</div>
+        {% elif video.summary_detailed %}
+          <div class="prose">{{ video.summary_detailed }}</div>
+        {% else %}
+          <p class="muted">No learning document was produced for this video yet.</p>
+        {% endif %}
       </section>
       <section class="reading-block">
         <h2>Sections</h2>
@@ -61,7 +67,7 @@
         <dl>
           <div><dt>Model</dt><dd>{{ video.provenance.model }}</dd></div>
           <div><dt>Prompt</dt><dd>{{ video.provenance.prompt_version }}</dd></div>
-          <div><dt>Taxonomy</dt><dd>{{ video.provenance.taxonomy_version }}</dd></div>
+          <div><dt>Taxonomy version</dt><dd>{% if video.provenance.taxonomy_version in (None, 'none') %}bootstrap (v1 not frozen){% else %}{{ video.provenance.taxonomy_version }}{% endif %}</dd></div>
         </dl>
       </section>
     </aside>

@@ -25,8 +25,9 @@ from video_library.fakes import segments
 
 def _output(**overrides) -> dict:
     base = {
+        "title": "Durable Execution, Explained",
         "summary_short": "A talk about durable execution.",
-        "summary_detailed": "Longer text.",
+        "learning_document": "## Durable execution\n\nA deep, structured walk-through.",
         "sections": [{"start_ms": 0, "end_ms": 5_000, "gist": "intro to the idea", "topics": ["x"]}],
         "topics": ["durable execution"],
         "entities": [],
@@ -140,16 +141,24 @@ def test_topic_language_is_canonical_english_independent_of_output_language() ->
         output_language="Turkish",
     )
 
-    assert "Both video-level and per-section `topics` are taxonomy keys" in prompt
+    assert "are taxonomy keys" in prompt
     assert "Always use canonical English concept names" in prompt
-    assert "regardless of the transcript language or requested output language" in prompt
+    assert "regardless of the transcript language or the output language" in prompt
     assert "Prefer 3–5 broad, library-level topics per video" in prompt
     assert "substantive meaning" in prompt
     assert "A passing product mention is not automatically a topic" in prompt
     assert "these names become proposals, never canonical nodes" in prompt
     assert "Do not infer a more specific or different meaning from weak evidence" in prompt
-    assert "Write only `summary_detailed` and each section `gist` in Turkish" in prompt
+    assert "`learning_document` and every section `gist` in Turkish" in prompt
     assert "Answer in Turkish" not in prompt
+
+
+def test_the_prompt_demands_a_deep_learning_document_not_a_summary() -> None:
+    prompt = build_prompt(segments("hello"), title="T", duration_ms=60_000)
+
+    assert "learning-set record" in prompt
+    assert "learn the material from this document alone" in prompt
+    assert "Do NOT compress it into an overview" in prompt
 
 
 def test_an_unknown_duration_does_not_break_the_prompt() -> None:

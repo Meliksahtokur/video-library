@@ -16,6 +16,7 @@ from video_library import db
 from video_library.adapters.codex import (
     DEFAULT_MODEL,
     DEFAULT_REASONING_EFFORT,
+    DEFAULT_TIMEOUT_SECONDS,
     CodexLlmProvider,
 )
 from video_library.adapters.youtube_api import YouTubeTranscriptApiProvider
@@ -68,6 +69,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--reasoning-effort",
         default=DEFAULT_REASONING_EFFORT,
         help="Reasoning effort, always sent explicitly and stored with the artifact",
+    )
+    worker.add_argument(
+        "--timeout",
+        type=int,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        help="Per-call LLM timeout in seconds for the enrichment queue",
     )
     worker.add_argument("--max-jobs", type=int, default=10)
     worker.add_argument(
@@ -150,7 +157,11 @@ def _run(args: argparse.Namespace) -> int:
         if args.command == "worker" and args.queue == "enrichment":
             report = run_enrichment_worker(
                 storage,
-                CodexLlmProvider(model=args.model, reasoning_effort=args.reasoning_effort),
+                CodexLlmProvider(
+                    model=args.model,
+                    reasoning_effort=args.reasoning_effort,
+                    timeout_seconds=args.timeout,
+                ),
                 max_jobs=args.max_jobs,
                 owner=args.owner,
                 commit=conn.commit,

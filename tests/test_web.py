@@ -26,7 +26,9 @@ def _summary(
     language: str = "en",
 ) -> dict[str, Any]:
     return {
+        "title": short,
         "summary_short": short,
+        "learning_document": f"## Deep notes\n\n- A point drawn from {short.lower()}",
         "summary_detailed": detailed,
         "sections": [
             {
@@ -227,6 +229,9 @@ def test_html_pages_render_htmx_filters_and_formatted_timestamps(
     assert "00:05–01:05" in detail.text
     assert "Open at timestamp" in detail.text
     assert "test-prompt" in detail.text
+    # The learning document is Markdown, rendered to HTML server-side.
+    assert "Learning document" in detail.text
+    assert "<h2>Deep notes</h2>" in detail.text
 
 
 def test_get_endpoints_do_not_change_database_counts(

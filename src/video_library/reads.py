@@ -84,12 +84,15 @@ def list_videos(
     params: list[Any] = []
     query = q.strip() if q else ""
     if query:
+        # The learning document is the substance; older artifacts still carry the
+        # retired summary_detailed field, so both are searched during the overlap.
         conditions.append(
             "(summary.output->>'summary_short' ILIKE %s "
+            "OR summary.output->>'learning_document' ILIKE %s "
             "OR summary.output->>'summary_detailed' ILIKE %s)"
         )
         pattern = f"%{query}%"
-        params.extend((pattern, pattern))
+        params.extend((pattern, pattern, pattern))
 
     if facet == "topic":
         conditions.append(
@@ -126,6 +129,7 @@ def list_videos(
             WITH latest_summaries AS ({_LATEST_SUMMARIES})
             SELECT v.id,
                    COALESCE(NULLIF(btrim(v.title), ''),
+                            NULLIF(btrim(summary.output->>'title'), ''),
                             summary.output->>'summary_short',
                             'Untitled video') AS label,
                    COALESCE(summary.output->>'summary_short', '') AS summary_short,
@@ -179,12 +183,14 @@ def get_video_detail(
 
     output = row[4] if isinstance(row[4], Mapping) else {}
     summary_short = _string(output.get("summary_short"))
+    title = _string(output.get("title")).strip()
     return {
         "video_id": row[0],
         "youtube_video_id": row[1],
-        "label": _string(row[2]).strip() or summary_short or "Untitled video",
+        "label": _string(row[2]).strip() or title or summary_short or "Untitled video",
         "state": row[3],
         "summary_short": summary_short,
+        "learning_document": _string(output.get("learning_document")),
         "summary_detailed": _string(output.get("summary_detailed")),
         "sections": _sections(output.get("sections")),
         "topics": _string_list(output.get("topics")),

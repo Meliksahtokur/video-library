@@ -311,8 +311,9 @@ def _stored_transcript(storage: Storage, video_id: int, *texts: str) -> None:
 
 def _llm_output() -> dict:
     return {
+        "title": "Agents and Pipelines",
         "summary_short": "A short summary.",
-        "summary_detailed": "A longer one.",
+        "learning_document": "## Agents\n\nA deep, structured learning document.",
         "sections": [{"start_ms": 0, "end_ms": 5_000, "gist": "g", "topics": ["agents"]}],
         "topics": ["agents", "pipelines"],
         "entities": [],

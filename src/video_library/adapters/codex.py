@@ -32,7 +32,9 @@ from typing import Any
 
 DEFAULT_MODEL = "gpt-5.6-sol"
 DEFAULT_REASONING_EFFORT = "high"
-DEFAULT_TIMEOUT_SECONDS = 300
+# The learning document is open-ended and can run long, so one call may take
+# several minutes. This ceiling is generous on purpose; a real hang still trips it.
+DEFAULT_TIMEOUT_SECONDS = 1200
 
 
 class CodexError(RuntimeError):

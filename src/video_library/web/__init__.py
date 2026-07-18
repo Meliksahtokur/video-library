@@ -6,7 +6,9 @@ from collections.abc import Generator
 from pathlib import Path
 from typing import Annotated, Any
 
+import markdown as markdown_lib
 import psycopg
+from markupsafe import Markup
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -33,7 +35,22 @@ def format_timestamp(milliseconds: int) -> str:
     return f"{minutes:02d}:{seconds:02d}"
 
 
+def render_markdown(text: str | None) -> Markup:
+    """Render the learning document's Markdown to HTML.
+
+    The content is the user's own, served only to their local browser, so raw
+    HTML in the source is rendered as-is rather than sanitized.
+    """
+    if not text:
+        return Markup("")
+    html = markdown_lib.markdown(
+        text, extensions=["extra", "sane_lists", "smarty"], output_format="html"
+    )
+    return Markup(html)
+
+
 templates.env.filters["timestamp"] = format_timestamp
+templates.env.filters["markdown"] = render_markdown
 
 
 def get_connection(request: Request) -> Generator[psycopg.Connection[Any]]:

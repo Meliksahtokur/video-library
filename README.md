@@ -2,9 +2,9 @@
 
 A **caption library engine**: a small, standalone service that acquires captions
 in bulk — without downloading media — from personal lists, publisher playlists,
-every video on a channel, or a supplied list of links; summarizes each video in a
-single structured LLM call, classifies it against a controlled taxonomy, and
-builds a searchable personal knowledge library. What happens to that knowledge
+every video on a channel, or a supplied list of links; distills each video into a
+deep, structured learning document in a single LLM call, classifies it against a
+controlled taxonomy, and builds a searchable personal knowledge library. What happens to that knowledge
 next (vectorization, per-project `.md` outputs, a local library) is a V2 decision
 (`D-007`).
 
@@ -22,11 +22,13 @@ a frozen 30-video fixture both providers reached 30/30, at a median of 1.63 s an
 [the spike report](research/2026-07-16-transcript-spike-results.md).
 
 Phases 1 and 2 are in place: the core package, the PostgreSQL schema and the
-idempotency guarantees, plus end-to-end acquisition — fetch, store, summarize —
-and deterministic source-sync counts. A 30-video library has been processed end
-to end (30/30 transcripts and 30/30 structured summaries persisted), and the
-first-pass topic candidates are gathered for taxonomy induction; freezing
-taxonomy v1 is the next step. 109 tests run against a real PostgreSQL.
+idempotency guarantees, plus end-to-end acquisition — fetch, store, enrich —
+and deterministic source-sync counts. A 32-video library has been processed end
+to end (32/32 transcripts and 32/32 structured **learning documents** persisted):
+each video is distilled into a deep, faithful, structured document — not a short
+abstract — that a reader can study from without watching (ADR-0010). Topic
+candidates are gathered for taxonomy induction; freezing taxonomy v1 is the next
+step. 110 tests run against a real PostgreSQL.
 
 The local, read-only browser viewer is available through `video-library serve`.
 It provides server-rendered browsing, search, facet filters, timestamped detail
