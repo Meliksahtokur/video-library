@@ -51,13 +51,55 @@ fourth value (Codex's `minimal` or anything else) is rejected with
 ## Local catalogue source
 
 `HERMES_CATALOGUE_PATH` defaults to
-`/home/melik/.hermes/ollama_cloud_models_cache.json`. The file is owned by an
-operator-side refresh step outside this repo. We read it deterministically
-(alphabetical, deduplicated, non-string and blank entries skipped) and never
-touch the network from a web request. Missing, unreadable, malformed, or
-empty catalogues make Hermes simply absent from the discovered agents
-mapping; the panel renders the existing "no agent CLI" affordance in
-practice by hiding Hermes in the dropdown.
+`/home/melik/.hermes/ollama_cloud_models_cache.json`. The file is written by
+Hermes itself, not by this repo. We read it deterministically (alphabetical,
+deduplicated, non-string and blank entries skipped) and never touch the
+network from a web request. Missing, unreadable, malformed, or empty
+catalogues make Hermes simply absent from the discovered agents mapping; the
+panel renders the existing "no agent CLI" affordance in practice by hiding
+Hermes in the dropdown.
+
+`discover_agents()` re-reads the file on every call, so a changed catalogue
+reaches the panel on the next page load with no restart and no deploy.
+
+### Known gap: nothing refreshes the catalogue on our behalf
+
+Recorded 2026-07-20 as accepted-for-now, not as a solved problem. An earlier
+draft of this ADR claimed an "operator-side refresh step outside this repo";
+no such step exists. The real chain is:
+
+- Hermes writes the cache with a one-hour TTL
+  (`hermes_cli/models.py::_OLLAMA_CLOUD_CACHE_TTL`), but only when something
+  invokes its model-listing paths (`hermes model`, model setup, model switch).
+- Our enrichment invocations use the structured one-shot surface, which never
+  triggers that refresh.
+- `load_hermes_catalogue()` reads `cached_at` into `HermesCatalogue` and then
+  **never consults it**. There is no staleness check anywhere.
+
+So the catalogue is only as fresh as the last unrelated Hermes model command
+the operator happened to run. Consequences we are currently living with:
+
+- A newly published Ollama Cloud model does not appear until something else
+  refreshes the cache.
+- A withdrawn model stays selectable and fails at call time as
+  `HermesProviderError` (exit 3) rather than being filtered out up front.
+- An arbitrarily old cache is used as if it were current, with no warning in
+  the panel or the logs.
+
+Follow-up options, cheapest first, none implemented:
+
+1. Consume `cached_at` — surface catalogue age in the panel and log a warning
+   past a threshold. Honest, small, no new moving parts.
+2. Add an explicit operator refresh command (e.g. `video-library agents
+   refresh`) that force-refreshes Hermes's cache outside the request path.
+3. Give Codex the same treatment; its `CODEX_MODELS` tuple is a hard-coded
+   literal and has no discovery story at all, so today *both* adapters need a
+   human in the loop, just at different points.
+
+Also outstanding: `DEFAULT_CATALOGUE_PATH` is a hard-coded absolute path under
+one developer's home directory. The `HERMES_CATALOGUE_PATH` override makes it
+usable elsewhere, but the default should be derived (e.g. from `Path.home()`
+or `HERMES_HOME`) before this repo runs anywhere but this machine.
 
 ## Tool isolation
 
