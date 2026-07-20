@@ -17,12 +17,8 @@ from pathlib import Path
 from threading import Event
 
 from video_library import db
-from video_library.adapters.codex import (
-    DEFAULT_MODEL,
-    DEFAULT_REASONING_EFFORT,
-    DEFAULT_TIMEOUT_SECONDS,
-    CodexLlmProvider,
-)
+from video_library.adapters.codex import DEFAULT_TIMEOUT_SECONDS
+from video_library.adapters.registry import resolve_llm_selection
 from video_library.adapters.youtube_api import YouTubeTranscriptApiProvider
 from video_library.adapters.youtube_metadata import OEmbedMetadataProvider
 from video_library.adapters.yt_dlp import YtDlpSubtitleProvider
@@ -96,10 +92,11 @@ def _build_parser() -> argparse.ArgumentParser:
     worker.add_argument(
         "--queue", choices=["transcript", "enrichment", "metadata"], default="transcript"
     )
-    worker.add_argument("--model", default=DEFAULT_MODEL, help="LLM model for the enrichment queue")
+    worker.add_argument("--agent", default=None, help="LLM agent for the enrichment queue")
+    worker.add_argument("--model", default=None, help="LLM model for the enrichment queue")
     worker.add_argument(
         "--reasoning-effort",
-        default=DEFAULT_REASONING_EFFORT,
+        default=None,
         help="Reasoning effort, always sent explicitly and stored with the artifact",
     )
     worker.add_argument(
@@ -204,11 +201,15 @@ def _run(args: argparse.Namespace) -> int:
                 YouTubeTranscriptApiProvider(),
                 YtDlpSubtitleProvider(),
             ]
-            llm = CodexLlmProvider(
-                model=args.model,
-                reasoning_effort=args.reasoning_effort,
-                timeout_seconds=args.timeout,
+            spec, model, effort = resolve_llm_selection(
+                storage.get_settings("llm."), cli_agent=args.agent,
+                cli_model=args.model, cli_effort=args.reasoning_effort,
             )
+            llm = spec.factory(model=model, reasoning_effort=effort, timeout_seconds=args.timeout)
+            storage.set_setting("llm.active.agent", spec.name)
+            storage.set_setting("llm.active.model", model)
+            storage.set_setting("llm.active.reasoning_effort", effort)
+            conn.commit()
             metadata_provider = OEmbedMetadataProvider()
             languages = [item.strip() for item in args.languages.split(",") if item.strip()]
             worker_id = args.worker_id or f"{socket.gethostname()}-{os.getpid()}"
@@ -241,13 +242,13 @@ def _run(args: argparse.Namespace) -> int:
             return 0
 
         if args.command == "worker" and args.queue == "enrichment":
+            spec, model, effort = resolve_llm_selection(
+                storage.get_settings("llm."), cli_agent=args.agent,
+                cli_model=args.model, cli_effort=args.reasoning_effort,
+            )
             report = run_enrichment_worker(
                 storage,
-                CodexLlmProvider(
-                    model=args.model,
-                    reasoning_effort=args.reasoning_effort,
-                    timeout_seconds=args.timeout,
-                ),
+                spec.factory(model=model, reasoning_effort=effort, timeout_seconds=args.timeout),
                 max_jobs=args.max_jobs,
                 owner=args.owner,
                 commit=conn.commit,

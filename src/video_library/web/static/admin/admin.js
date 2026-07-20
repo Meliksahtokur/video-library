@@ -85,6 +85,35 @@
     });
   }
 
+  function setupAgentSelection() {
+    const panel = document.getElementById("agents-panel");
+    if (!panel) return;
+    const catalogNode = panel.querySelector("[data-agent-catalog]");
+    const agent = panel.querySelector("[data-agent-select]");
+    const model = panel.querySelector("[data-model-select]");
+    const effort = panel.querySelector("[data-effort-select]");
+    if (!catalogNode || !agent || !model || !effort) return;
+    let catalog;
+    try { catalog = JSON.parse(catalogNode.textContent); } catch (_) { return; }
+    const populate = (select, values, selected) => {
+      select.replaceChildren(...values.map((value) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = value;
+        option.selected = value === selected;
+        return option;
+      }));
+    };
+    const sync = () => {
+      const spec = catalog[agent.value];
+      if (!spec) return;
+      populate(model, spec.models, spec.models.includes(model.value) ? model.value : spec.default_model);
+      populate(effort, spec.reasoning_efforts, spec.reasoning_efforts.includes(effort.value) ? effort.value : spec.default_reasoning_effort);
+    };
+    agent.addEventListener("change", sync);
+    sync();
+  }
+
   function setupExpandableSurfaces() {
     let returnFocus = null;
 
@@ -218,8 +247,12 @@
   window.addEventListener("DOMContentLoaded", () => {
     refreshMetrics();
     setupLogs();
+    setupAgentSelection();
     setupExpandableSurfaces();
     setupQueueInspection();
+  });
+  document.addEventListener("htmx:afterSwap", (event) => {
+    if (event.detail.target?.id === "agents-panel") setupAgentSelection();
   });
   window.addEventListener("resize", refreshMetrics);
   window.setInterval(refreshMetrics, 15000);

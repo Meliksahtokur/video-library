@@ -3,7 +3,7 @@
 {% block head %}
   <link rel="stylesheet" href="{{ url_for('static', path='/admin/admin.css') }}?v=6">
   <script src="{{ url_for('static', path='/admin/chart.min.js') }}" defer></script>
-  <script src="{{ url_for('static', path='/admin/admin.js') }}?v=6" defer></script>
+  <script src="{{ url_for('static', path='/admin/admin.js') }}?v=7" defer></script>
 {% endblock %}
 {% block header_actions %}{% endblock %}
 {% block local_badge %}<span class="local-badge admin-local-badge">Local · control panel</span>{% endblock %}
@@ -41,6 +41,7 @@
   </section>
 
   {% include "admin/_queue.html" %}
+  {% include "admin/_agents.html" %}
 
   <section class="metrics-section" aria-labelledby="metrics-heading">
     <div class="section-heading">

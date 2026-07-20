@@ -1,0 +1,31 @@
+<section id="agents-panel" class="panel agents-panel" aria-labelledby="agents-heading">
+  <p class="panel-kicker">LLM worker</p>
+  <h2 id="agents-heading">Agent and model</h2>
+  {% if active %}
+  <p>Running: {{ active.agent }} · {{ active.model }} · {{ active.reasoning_effort }}</p>
+  {% else %}
+  <p>Running: unknown (worker not started)</p>
+  {% endif %}
+  {% if pending_restart %}<span class="status-badge">Pending restart</span>{% endif %}
+  {% if message %}<p {% if message_is_error %}role="alert"{% else %}role="status"{% endif %}>{{ message }}</p>{% endif %}
+  {% if any_discovered %}
+  <form hx-post="/admin/agents/select" hx-target="#agents-panel" hx-swap="outerHTML">
+    <label for="agent-select">Agent</label>
+    <select id="agent-select" name="agent" data-agent-select>
+      {% for agent in discovered %}<option value="{{ agent.name }}" {% if agent.name == selected.agent %}selected{% endif %}>{{ agent.name }}</option>{% endfor %}
+    </select>
+    <label for="model-select">Model</label>
+    <select id="model-select" name="model" data-model-select>
+      {% for model in selected_spec.models %}<option value="{{ model }}" {% if model == selected.model %}selected{% endif %}>{{ model }}</option>{% endfor %}
+    </select>
+    <label for="reasoning-effort-select">Reasoning effort</label>
+    <select id="reasoning-effort-select" name="reasoning_effort" data-effort-select>
+      {% for effort in selected_spec.reasoning_efforts %}<option value="{{ effort }}" {% if effort == selected.reasoning_effort %}selected{% endif %}>{{ effort }}</option>{% endfor %}
+    </select>
+    <button type="submit">Save selection</button>
+  </form>
+  <script type="application/json" data-agent-catalog>{{ agent_catalog_json | safe }}</script>
+  {% else %}
+  <p role="alert">No agent CLI found on PATH</p>
+  {% endif %}
+</section>

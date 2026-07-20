@@ -70,6 +70,33 @@ class Storage:
         """Commit the caller-owned transaction on this storage connection."""
         self._conn.commit()
 
+    # -- application settings ---------------------------------------------
+
+    def get_settings(self, prefix: str = "") -> dict[str, str]:
+        """Return JSON string settings, optionally limited to a key prefix."""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT key, value FROM app_settings WHERE key LIKE %s ORDER BY key",
+                (f"{prefix}%",),
+            )
+            return {key: value for key, value in cur.fetchall()}
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO app_settings (key, value) VALUES (%s, %s::jsonb)
+                ON CONFLICT (key) DO UPDATE
+                    SET value = EXCLUDED.value, updated_at = now()
+                """,
+                (key, json.dumps(value)),
+            )
+
+    def set_agent_selection(self, *, agent: str, model: str, reasoning_effort: str) -> None:
+        self.set_setting("llm.agent", agent)
+        self.set_setting("llm.model", model)
+        self.set_setting("llm.reasoning_effort", reasoning_effort)
+
     # -- worker liveness ----------------------------------------------------
 
     def upsert_heartbeat(

@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from video_library import web
+from video_library.adapters import registry
 from video_library.fakes import segments
 from video_library.models import DiscoveredVideo, TranscriptResult, TranscriptStatus
 from video_library.reads import queue_metrics, queue_status
@@ -97,6 +98,143 @@ def test_ingest_enqueues_both_cheap_jobs_and_is_idempotent(
     with conn.cursor() as cur:
         cur.execute("SELECT job_type, count(*) FROM jobs GROUP BY job_type ORDER BY job_type")
         assert cur.fetchall() == [("fetch_metadata", 2), ("fetch_transcript", 2)]
+
+
+def test_agents_panel_and_selection(admin_client: TestClient, conn: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry.shutil, "which", lambda _binary: "/bin/codex")
+    response = admin_client.get("/admin/agents")
+    assert response.status_code == 200
+    assert "gpt-5.6-sol" in response.text
+    saved = admin_client.post(
+        "/admin/agents/select",
+        data={"agent": "codex", "model": "gpt-5.6-terra", "reasoning_effort": "medium"},
+    )
+    assert saved.status_code == 200
+    assert "Saved. Restart the worker to apply." in saved.text
+    with conn.cursor() as cur:
+        cur.execute("SELECT key, value #>> '{}' FROM app_settings ORDER BY key")
+        assert cur.fetchall() == [
+            ("llm.agent", "codex"), ("llm.model", "gpt-5.6-terra"),
+            ("llm.reasoning_effort", "medium"),
+        ]
+    for invalid_data in (
+        {"agent": "bad", "model": "gpt-5.6-sol", "reasoning_effort": "medium"},
+        {"agent": "codex", "model": "bad", "reasoning_effort": "medium"},
+        {"agent": "codex", "model": "gpt-5.6-sol", "reasoning_effort": "bad"},
+    ):
+        invalid = admin_client.post("/admin/agents/select", data=invalid_data)
+        assert invalid.status_code == 200
+        assert 'role="alert"' in invalid.text
+        assert _count(conn, "app_settings") == 3
+    conn.execute("DELETE FROM app_settings")
+    conn.commit()
+
+
+def test_agents_panel_explains_when_no_cli_is_discovered(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(registry.shutil, "which", lambda _binary: None)
+    response = admin_client.get("/admin/agents")
+    assert response.status_code == 200
+    assert "No agent CLI found on PATH" in response.text
+
+
+def test_agents_panel_renders_selected_agent_models_and_efforts(
+    admin_client: TestClient, conn: psycopg.Connection[Any],
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: with two agents discovered and the non-first one selected,
+    the rendered model and effort ``<option>`` sets must belong to the
+    selected agent, not to ``discovered[0]``.
+
+    This test fails against the original ``discovered[0].models`` template
+    when ``hermes`` is saved and ``codex`` is first in the discovered
+    mapping.
+    """
+    import json
+    catalogue = tmp_path / "ollama_cloud_models_cache.json"
+    catalogue.write_text(json.dumps({"models": ["hermes-alpha", "hermes-beta"]}), encoding="utf-8")
+    monkeypatch.setenv("HERMES_CATALOGUE_PATH", str(catalogue))
+    monkeypatch.setattr(
+        registry.shutil, "which",
+        lambda binary: f"/bin/{binary}" if binary in ("hermes", "codex") else None,
+    )
+    # Codex is intentionally the first discovered agent. Hermes is the
+    # selected one. Before the fix, the page would render Codex's models
+    # and efforts inside the form, then the form would have posted a
+    # "codex" agent and a Hermes-only "hermes-alpha" model — and the
+    # server-side validation would reject it.
+    storage = Storage(conn)
+    storage.set_agent_selection(agent="hermes", model="hermes-alpha", reasoning_effort="low")
+    response = admin_client.get("/admin/agents")
+    assert response.status_code == 200
+    text = response.text
+    # The model select must contain Hermes-only models and NOT Codex's
+    # models in the rendered <option> list.
+    assert "hermes-alpha" in text
+    assert "hermes-beta" in text
+    # Codex reasoning efforts include "minimal" and "xhigh" which Hermes
+    # does not. With the bug, those would have rendered under the Hermes
+    # selection.
+    assert 'value="minimal"' not in text
+    # Hermes's "low" effort must be rendered and selected.
+    assert 'value="low"' in text
+    # The selected agent is highlighted in the dropdown.
+    assert '<option value="hermes" selected>hermes</option>' in text
+    # Hermes's selected model is the one that comes back marked.
+    assert '<option value="hermes-alpha" selected>hermes-alpha</option>' in text
+
+
+def test_agents_select_rejects_hermes_model_not_in_catalogue(
+    admin_client: TestClient, conn: psycopg.Connection[Any],
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An invalid Hermes model must not write to app_settings."""
+    import json
+    catalogue = tmp_path / "ollama_cloud_models_cache.json"
+    catalogue.write_text(json.dumps({"models": ["hermes-alpha"]}), encoding="utf-8")
+    monkeypatch.setenv("HERMES_CATALOGUE_PATH", str(catalogue))
+    monkeypatch.setattr(
+        registry.shutil, "which",
+        lambda binary: f"/bin/{binary}" if binary in ("hermes", "codex") else None,
+    )
+    response = admin_client.post(
+        "/admin/agents/select",
+        data={"agent": "hermes", "model": "not-in-catalogue", "reasoning_effort": "low"},
+    )
+    assert response.status_code == 200
+    assert 'role="alert"' in response.text
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM app_settings")
+        row = cur.fetchone()
+    assert row is not None and row[0] == 0
+
+
+def test_agents_select_writes_hermes_when_valid(
+    admin_client: TestClient, conn: psycopg.Connection[Any],
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    catalogue = tmp_path / "ollama_cloud_models_cache.json"
+    catalogue.write_text(json.dumps({"models": ["hermes-alpha"]}), encoding="utf-8")
+    monkeypatch.setenv("HERMES_CATALOGUE_PATH", str(catalogue))
+    monkeypatch.setattr(
+        registry.shutil, "which",
+        lambda binary: f"/bin/{binary}" if binary in ("hermes", "codex") else None,
+    )
+    response = admin_client.post(
+        "/admin/agents/select",
+        data={"agent": "hermes", "model": "hermes-alpha", "reasoning_effort": "medium"},
+    )
+    assert response.status_code == 200
+    assert "Saved. Restart the worker to apply." in response.text
+    with conn.cursor() as cur:
+        cur.execute("SELECT key, value #>> '{}' FROM app_settings WHERE key LIKE 'llm.%' AND key NOT LIKE 'llm.active.%' ORDER BY key")
+        assert cur.fetchall() == [
+            ("llm.agent", "hermes"),
+            ("llm.model", "hermes-alpha"),
+            ("llm.reasoning_effort", "medium"),
+        ]
 
 
 def test_ingest_queues_a_public_playlist_without_network_work_in_the_request(

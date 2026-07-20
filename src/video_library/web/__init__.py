@@ -22,6 +22,7 @@ from fastapi.templating import Jinja2Templates
 
 from video_library import db
 from video_library.reads import DEFAULT_LIMIT, FACETS
+from video_library.reads import agent_settings as read_agent_settings
 from video_library.reads import facet_values as read_facet_values
 from video_library.reads import get_video_detail as read_video_detail
 from video_library.reads import get_ingest_submission as read_ingest_submission
@@ -42,6 +43,7 @@ from video_library.services import (
     rerun_video,
 )
 from video_library.storage import Storage
+from video_library.adapters.registry import discover_agents
 from video_library.worker_service import (
     UNIT_NAME,
     WorkerServiceError,
@@ -322,6 +324,23 @@ def create_app(dsn: str | None = None) -> FastAPI:
             },
         )
 
+    def agents_fragment(
+        request: Request,
+        conn: psycopg.Connection[Any],
+        *,
+        message: str | None = None,
+        message_is_error: bool = False,
+    ) -> HTMLResponse:
+        return templates.TemplateResponse(
+            request=request,
+            name="admin/_agents.html",
+            context={
+                **read_agent_settings(conn),
+                "message": message,
+                "message_is_error": message_is_error,
+            },
+        )
+
     def history_page_response(
         request: Request,
         conn: psycopg.Connection[Any],
@@ -373,6 +392,7 @@ def create_app(dsn: str | None = None) -> FastAPI:
             context={
                 "status": read_queue_status(conn),
                 "service": worker_service_status(),
+                **read_agent_settings(conn),
             },
         )
 
@@ -395,6 +415,10 @@ def create_app(dsn: str | None = None) -> FastAPI:
     @app.get("/admin/queue", response_class=HTMLResponse)
     def admin_queue(request: Request, conn: Connection) -> HTMLResponse:
         return queue_fragment(request, conn)
+
+    @app.get("/admin/agents", response_class=HTMLResponse)
+    def admin_agents(request: Request, conn: Connection) -> HTMLResponse:
+        return agents_fragment(request, conn)
 
     @app.get("/admin/metrics")
     def admin_metrics(conn: Connection) -> dict[str, Any]:
@@ -449,6 +473,25 @@ def create_app(dsn: str | None = None) -> FastAPI:
             )
         message = " ".join(messages)
         return queue_fragment(request, conn, message=message)
+
+    @app.post("/admin/agents/select", response_class=HTMLResponse)
+    async def admin_agents_select(request: Request, conn: WriteConnection) -> HTMLResponse:
+        require_loopback(request, check_origin=True)
+        agent = await _form_field(request, "agent")
+        model = await _form_field(request, "model")
+        reasoning_effort = await _form_field(request, "reasoning_effort")
+        spec = discover_agents().get(agent)
+        if spec is None:
+            return agents_fragment(request, conn, message="Selected agent is not available.", message_is_error=True)
+        if model not in spec.models:
+            return agents_fragment(request, conn, message="Selected model is not available for this agent.", message_is_error=True)
+        if reasoning_effort not in spec.reasoning_efforts:
+            return agents_fragment(request, conn, message="Selected reasoning effort is not available for this agent.", message_is_error=True)
+        Storage(conn).set_agent_selection(
+            agent=agent, model=model, reasoning_effort=reasoning_effort
+        )
+        conn.commit()
+        return agents_fragment(request, conn, message="Saved. Restart the worker to apply.")
 
     @app.post(
         "/admin/history/{submission_id}/videos/{video_id}/rerun",

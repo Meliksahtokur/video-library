@@ -7,6 +7,7 @@ inputs to these functions and serializes their plain-data results.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
@@ -14,6 +15,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
+from video_library.adapters.registry import AGENT_SPECS, DEFAULT_AGENT, discover_agents
 from video_library.models import JobState
 from video_library.storage import ADMIN_JOB_TYPES, Storage
 
@@ -39,6 +41,74 @@ _LATEST_SUMMARIES = """
      WHERE artifact_type = 'summary'
      ORDER BY video_id, created_at DESC, id DESC
 """
+
+
+def agent_settings(conn: psycopg.Connection[Any]) -> dict[str, Any]:
+    """Read saved and daemon-reported LLM selections without writing in web reads."""
+    settings = Storage(conn).get_settings("llm.")
+    discovered = discover_agents()
+    selected_agent = settings.get("llm.agent", DEFAULT_AGENT)
+    # When nothing is discovered, the panel renders the existing
+    # "no agent CLI" affordance and the model/effort selects are not
+    # shown at all. We still have to return *some* model_options shape
+    # for the active-echo comparison, so fall back to the Codex spec from
+    # the import-time catalogue (a static description, not a runtime
+    # decision). The selected spec must come from the *currently
+    # discovered* mapping when there is one, so a Hermes selection
+    # whose binary or catalogue has disappeared still resolves the
+    # same way the resolver does.
+    if discovered:
+        selected_spec = (
+            discovered.get(selected_agent)
+            or discovered.get(DEFAULT_AGENT)
+            or next(iter(discovered.values()))
+        )
+    else:
+        selected_spec = AGENT_SPECS[DEFAULT_AGENT]
+    selected = {
+        "agent": selected_agent,
+        "model": settings.get("llm.model", selected_spec.default_model),
+        "reasoning_effort": settings.get(
+            "llm.reasoning_effort", selected_spec.default_reasoning_effort
+        ),
+    }
+    active_keys = ("llm.active.agent", "llm.active.model", "llm.active.reasoning_effort")
+    active = (
+        {
+            "agent": settings[active_keys[0]],
+            "model": settings[active_keys[1]],
+            "reasoning_effort": settings[active_keys[2]],
+        }
+        if all(key in settings for key in active_keys)
+        else None
+    )
+    catalog = {
+        name: {
+            "models": list(spec.models),
+            "reasoning_efforts": list(spec.reasoning_efforts),
+            "default_model": spec.default_model,
+            "default_reasoning_effort": spec.default_reasoning_effort,
+        }
+        for name, spec in AGENT_SPECS.items()
+    }
+    return {
+        "discovered": [
+            {"name": spec.name, "models": list(spec.models), "reasoning_efforts": list(spec.reasoning_efforts),
+             "default_model": spec.default_model, "default_reasoning_effort": spec.default_reasoning_effort}
+            for spec in discovered.values()
+        ],
+        "selected": selected,
+        "selected_spec": {
+            "models": list(selected_spec.models),
+            "reasoning_efforts": list(selected_spec.reasoning_efforts),
+            "default_model": selected_spec.default_model,
+            "default_reasoning_effort": selected_spec.default_reasoning_effort,
+        },
+        "active": active,
+        "pending_restart": selected != active,
+        "any_discovered": bool(discovered),
+        "agent_catalog_json": json.dumps(catalog),
+    }
 
 
 def library_stats(conn: psycopg.Connection[Any]) -> dict[str, int]:
