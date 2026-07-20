@@ -82,6 +82,10 @@ def agent_settings(conn: psycopg.Connection[Any]) -> dict[str, Any]:
         if all(key in settings for key in active_keys)
         else None
     )
+    # Built from the *discovered* mapping, not the static AGENT_SPECS: agents
+    # whose catalogue is resolved at discovery time (Hermes) never appear in
+    # the import-time dict, and the browser needs their models to repopulate
+    # the model/effort selects when the agent dropdown changes.
     catalog = {
         name: {
             "models": list(spec.models),
@@ -89,7 +93,7 @@ def agent_settings(conn: psycopg.Connection[Any]) -> dict[str, Any]:
             "default_model": spec.default_model,
             "default_reasoning_effort": spec.default_reasoning_effort,
         }
-        for name, spec in AGENT_SPECS.items()
+        for name, spec in discovered.items()
     }
     return {
         "discovered": [

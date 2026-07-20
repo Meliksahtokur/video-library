@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import AsyncGenerator, Generator
 from typing import Any
 
@@ -183,6 +184,46 @@ def test_agents_panel_renders_selected_agent_models_and_efforts(
     assert '<option value="hermes" selected>hermes</option>' in text
     # Hermes's selected model is the one that comes back marked.
     assert '<option value="hermes-alpha" selected>hermes-alpha</option>' in text
+
+
+def test_agents_panel_catalog_json_includes_every_discovered_agent(
+    admin_client: TestClient, conn: psycopg.Connection[Any],
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: the ``data-agent-catalog`` payload must describe every
+    *discovered* agent, not just the ones in the import-time ``AGENT_SPECS``.
+
+    ``admin.js`` repopulates the model and effort selects from this JSON when
+    the agent dropdown changes. Hermes's spec is built at discovery time and
+    never appears in ``AGENT_SPECS``, so building the catalog from the static
+    dict left the browser unable to switch to Hermes: the agent option was
+    selectable but its models were absent, so the model select stayed on
+    Codex's list. This test fails against the ``AGENT_SPECS.items()`` version.
+    """
+    import json
+    catalogue = tmp_path / "ollama_cloud_models_cache.json"
+    catalogue.write_text(json.dumps({"models": ["hermes-alpha", "hermes-beta"]}), encoding="utf-8")
+    monkeypatch.setenv("HERMES_CATALOGUE_PATH", str(catalogue))
+    monkeypatch.setattr(
+        registry.shutil, "which",
+        lambda binary: f"/bin/{binary}" if binary in ("hermes", "codex") else None,
+    )
+    response = admin_client.get("/admin/agents")
+    assert response.status_code == 200
+
+    match = re.search(
+        r'<script type="application/json" data-agent-catalog>(.*?)</script>',
+        response.text,
+        re.DOTALL,
+    )
+    assert match is not None, "the agent catalog script block is missing"
+    catalog = json.loads(match.group(1))
+
+    assert set(catalog) == {"codex", "hermes"}, (
+        f"catalog must cover every discovered agent; got {sorted(catalog)}"
+    )
+    assert catalog["hermes"]["models"] == ["hermes-alpha", "hermes-beta"]
+    assert catalog["hermes"]["reasoning_efforts"] == ["low", "medium", "high"]
 
 
 def test_agents_select_rejects_hermes_model_not_in_catalogue(
