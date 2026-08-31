@@ -25,6 +25,11 @@ from video_library.adapters.hermes import (
     HermesProviderError,
     HermesUsageError,
 )
+from video_library.adapters.zcode import (
+    ZcodeError,
+    ZcodeProviderError,
+    ZcodeUsageError,
+)
 from video_library.enrichment import (
     ARTIFACT_TYPE,
     BOOTSTRAP_TAXONOMY_VERSION,
@@ -693,6 +698,17 @@ def _classify_llm_failure(exc: Exception) -> tuple[ErrorClass, timedelta | None]
     if isinstance(exc, CmdError):
         # Schema mismatch or non-JSON response. Retryable via sampling.
         return ErrorClass.PARSE_CHANGED, RETRY_BACKOFF
+    if isinstance(exc, ZcodeUsageError):
+        # Bad config (no zai apiKey), oversized prompt — the call never
+        # reached the provider. Fail terminally so the operator sees it.
+        return ErrorClass.UNKNOWN, None
+    if isinstance(exc, ZcodeProviderError):
+        # Network, auth, capacity, timeout, or a non-idle projection.
+        # Genuinely transient, so it keeps its retry budget.
+        return ErrorClass.NETWORK, RETRY_BACKOFF
+    if isinstance(exc, ZcodeError):
+        # Schema mismatch or non-JSON response. Retryable via sampling.
+        return ErrorClass.PARSE_CHANGED, RETRY_BACKOFF
     # Codex and validation failures keep the behaviour they have always had.
     return ErrorClass.UNKNOWN, RETRY_BACKOFF
 
@@ -734,7 +750,7 @@ def process_enrichment_job(
     try:
         response = llm.structured_output(prompt, OUTPUT_SCHEMA)
         output = validate(dict(response.output), transcript_end_ms=transcript.segments[-1].end_ms)
-    except (CodexError, HermesError, CmdError, EnrichmentError) as exc:
+    except (CodexError, HermesError, CmdError, ZcodeError, EnrichmentError) as exc:
         error_class, retry_in = _classify_llm_failure(exc)
         storage.fail(
             job.id,

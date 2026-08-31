@@ -24,6 +24,13 @@ from video_library.adapters.hermes import (
     HermesLlmProvider,
 )
 from video_library.adapters.hermes_catalogue import load_hermes_catalogue
+from video_library.adapters.zcode import (
+    DEFAULT_MODEL as ZCODE_DEFAULT_MODEL,
+    DEFAULT_REASONING_EFFORT as ZCODE_DEFAULT_REASONING_EFFORT,
+    ZCODE_MODELS,
+    ZCODE_REASONING_EFFORTS,
+    ZcodeLlmProvider,
+)
 from video_library.protocols import LlmProvider
 
 LOGGER = logging.getLogger(__name__)
@@ -70,6 +77,19 @@ CMD_SPEC = AgentSpec(
     ),
 )
 AGENT_SPECS[CMD_SPEC.name] = CMD_SPEC
+
+ZCODE_SPEC = AgentSpec(
+    name="zcode",
+    binary="zcode",
+    models=ZCODE_MODELS,
+    default_model=ZCODE_DEFAULT_MODEL,
+    reasoning_efforts=ZCODE_REASONING_EFFORTS,
+    default_reasoning_effort=ZCODE_DEFAULT_REASONING_EFFORT,
+    factory=lambda *, model, reasoning_effort, timeout_seconds: ZcodeLlmProvider(
+        model=model, reasoning_effort=reasoning_effort, timeout_seconds=timeout_seconds
+    ),
+)
+AGENT_SPECS[ZCODE_SPEC.name] = ZCODE_SPEC
 
 
 # Hermes is a special case: the static parts are kept at import time but the

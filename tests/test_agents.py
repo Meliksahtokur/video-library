@@ -105,6 +105,50 @@ def test_worker_model_and_reasoning_defaults_are_unspecified() -> None:
 
 
 # ---------------------------------------------------------------------------
+# zcode discovery and selection
+# ---------------------------------------------------------------------------
+
+
+def test_zcode_spec_static_fields() -> None:
+    spec = registry.ZCODE_SPEC
+    assert spec.name == "zcode"
+    assert spec.binary == "zcode"
+    assert spec.models == ("glm-5.3", "glm-5.3-flash")
+    assert spec.default_model == "glm-5.3"
+    assert spec.reasoning_efforts == ("default",)
+    assert spec.default_reasoning_effort == "default"
+    assert registry.AGENT_SPECS["zcode"] is spec
+
+
+def test_zcode_discovered_when_binary_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        registry.shutil,
+        "which",
+        lambda binary: "/bin/zcode" if binary == "zcode" else None,
+    )
+    assert "zcode" in registry.discover_agents()
+
+
+def test_zcode_absent_when_binary_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry.shutil, "which", lambda binary: "/bin/codex" if binary == "codex" else None)
+    assert "zcode" not in registry.discover_agents()
+
+
+def test_resolve_uses_zcode_when_selected_and_available(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        registry.shutil,
+        "which",
+        lambda binary: "/bin/zcode" if binary == "zcode" else None,
+    )
+    spec, model, effort = registry.resolve_llm_selection(
+        {"llm.agent": "zcode", "llm.model": "glm-5.3-flash"}
+    )
+    assert (spec.name, model, effort) == ("zcode", "glm-5.3-flash", "default")
+
+
+# ---------------------------------------------------------------------------
 # Hermes + catalogue integration
 # ---------------------------------------------------------------------------
 
