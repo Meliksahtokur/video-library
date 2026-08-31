@@ -12,6 +12,39 @@ decision** (`D-007`) and is not made until the engine is solid.
 
 Each phase produces the evidence that justifies the next phase's spend.
 
+## Immediate priority — retune the request/backoff model to be more aggressive
+
+**Observed 2026-07-20:** we issued many transcript requests within ~15 minutes
+and were **not** banned. The current breaker treats a single rate-limit as
+cause to defer for minutes and, on repetition, to freeze the whole queue for
+hours (`BLOCK_COOLDOWN = 6h`). That is measurably too conservative — the block
+does not behave the way the current model assumes. YouTube tolerated repeated
+requests without a ban, so the pipeline is leaving throughput on the table by
+backing off far harder than the origin actually requires.
+
+Replace the flat "5-minute defer, then jump to 6 hours" step with a **graduated,
+dynamic backoff ladder** for `RATE_LIMITED` (this is a refinement of the
+just-built proportionality work in `worker.py` — `RATE_LIMIT_BACKOFF`,
+`recent_rate_limit_count`, the escalation threshold — not a rewrite of it):
+
+- After a heavy rejection, wait a short interval (~15–20 s) and retry.
+- If still rejected after ~3 attempts at that interval, step up: ~1 min, then
+  ~3 min, then ~5 / 8 / 10 min, climbing only as repetition continues.
+- The numbers above are **illustrative, not fixed**. Derive the ladder
+  dynamically from observed rejection density (how many rejections in the recent
+  window, how spaced), so it tightens only when the origin actually pushes back
+  and relaxes when it does not. Do not hard-code a guessed constant where a
+  measured signal is available — the `jobs` table already carries the timing the
+  ladder needs (`rate_limited_at`, `attempt`, `updated_at`).
+- Only escalate to a true whole-queue, hours-scale freeze on a **real** sustained
+  block (`ErrorClass.BLOCKED`: BotGuard / `IpBlocked` / "sign in to confirm"),
+  which is a different signal from a soft 429 and must stay distinct.
+
+Constraints carried from the breaker work: stay anonymous (no cookies, login,
+proxy, or browser), add no concurrency or retry storms beyond the ladder itself,
+keep the `PACING_MIN/MAX_SECONDS` spacing, and keep `BLOCKED` strict. The point
+is to stop over-braking on soft signals, not to hammer the origin.
+
 ## Phase 0A — Equivalent project and provider research *(complete)*
 
 - The closest open-source projects were cloned and reviewed through their source
@@ -171,6 +204,20 @@ quality gain over the full-text baseline.
 - Browser companion/manual add.
 - More frequent triggers, or the API.
 - Multiple workers and outbox/event visibility if needed.
+- **Decouple enrichment from acquisition (measured 2026-07-20).** The daemon is
+  single-threaded and round-robins its queues (`transcript → metadata →
+  enrichment`, one job per pass, `DAEMON_JOBS_PER_QUEUE = 1`). One slow LLM call
+  therefore blocks caption fetching for its whole duration — invisible while
+  enrichment took seconds (Codex), dominant once a call took minutes or hung
+  (an `ollama-cloud` model stalling at `reasoning-effort=high` on real
+  content held the only slot for its full 20-minute deadline while transcript
+  jobs waited behind it). A fetched transcript is durable and independent of
+  whether its summary succeeds, so acquisition should not wait on enrichment:
+  run enrichment on its own track (a separate worker/loop, or the queue-level
+  concurrency this bullet already anticipates) so a stuck summary never stalls
+  the caption backlog. Note the interaction with the rate-limit escalation
+  counter, which was deliberately reasoned about under `DAEMON_JOBS_PER_QUEUE =
+  1` — raising per-queue concurrency has to revisit `recent_rate_limit_count`.
 
 ## V2 — The knowledge output layer *(undecided, D-007)*
 

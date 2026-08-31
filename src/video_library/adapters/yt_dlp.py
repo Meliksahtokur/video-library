@@ -16,7 +16,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from video_library.adapters.errors import classify
+from video_library.adapters.errors import classify, diagnostic_for
 from video_library.adapters.vtt import parse_vtt
 from video_library.models import ErrorClass, TranscriptResult, TranscriptStatus
 
@@ -172,20 +172,32 @@ class YtDlpSubtitleProvider:
             info_files = sorted(path for path in files if path.name.endswith(".info.json"))
 
             if completed.returncode != 0 or not vtt_files:
-                error_class = classify(f"{completed.stdout}\n{completed.stderr}")
+                # `classify()` already read stdout+stderr; the diagnostic it
+                # chose is the only thing the worker really needs, so build it
+                # here and hand the worker a reason it can read at a glance.
+                # The literal "yt_dlp" that used to live in `error_summary` was
+                # the same word as the provider name, which meant the `jobs`
+                # table could not tell apart an HTTP 429 from a parse change
+                # without re-running the call.
+                upstream = f"{completed.stdout}\n{completed.stderr}"
+                error_class = classify(upstream)
                 if error_class in {
                     ErrorClass.BLOCKED,
                     ErrorClass.RATE_LIMITED,
                     ErrorClass.NETWORK,
                     ErrorClass.PARSE_CHANGED,
                 }:
-                    return self._error(TranscriptStatus.RETRYABLE_ERROR, error_class, "yt_dlp")
+                    return self._error(
+                        TranscriptStatus.RETRYABLE_ERROR,
+                        error_class,
+                        diagnostic_for(upstream, error_class),
+                    )
                 return TranscriptResult(
                     status=TranscriptStatus.NOT_FOUND,
                     provider=self.name,
                     provider_version=self._version,
                     error_class=ErrorClass.NOT_AVAILABLE,
-                    error_summary="yt_dlp",
+                    error_summary=diagnostic_for(upstream, ErrorClass.NOT_AVAILABLE),
                 )
 
             segments = parse_vtt(vtt_files[0].read_text(encoding="utf-8", errors="replace"))

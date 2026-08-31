@@ -32,6 +32,7 @@ from video_library.services import (
 )
 from video_library.storage import Storage
 from video_library.worker import (
+    _safe_load_probe_video_id,
     run_daemon,
     run_enrichment_worker,
     run_metadata_worker,
@@ -52,6 +53,18 @@ def _positive_float(value: str) -> float:
     if parsed <= 0:
         raise argparse.ArgumentTypeError("must be greater than zero")
     return parsed
+
+
+def _resolve_timeout(args: argparse.Namespace, settings: dict[str, str]) -> int:
+    if args.timeout is not None:
+        return args.timeout
+    value = settings.get("llm.timeout")
+    if value is not None:
+        try:
+            return int(value)
+        except (ValueError, TypeError):
+            pass
+    return DEFAULT_TIMEOUT_SECONDS
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -102,8 +115,8 @@ def _build_parser() -> argparse.ArgumentParser:
     worker.add_argument(
         "--timeout",
         type=int,
-        default=DEFAULT_TIMEOUT_SECONDS,
-        help="Per-call LLM timeout in seconds for the enrichment queue",
+        default=None,
+        help="Per-call LLM timeout in seconds for the enrichment queue (default: from settings or 1200)",
     )
     worker.add_argument("--max-jobs", type=int, default=10)
     worker.add_argument(
@@ -201,14 +214,17 @@ def _run(args: argparse.Namespace) -> int:
                 YouTubeTranscriptApiProvider(),
                 YtDlpSubtitleProvider(),
             ]
+            llm_settings = storage.get_settings("llm.")
             spec, model, effort = resolve_llm_selection(
-                storage.get_settings("llm."), cli_agent=args.agent,
+                llm_settings, cli_agent=args.agent,
                 cli_model=args.model, cli_effort=args.reasoning_effort,
             )
-            llm = spec.factory(model=model, reasoning_effort=effort, timeout_seconds=args.timeout)
+            timeout = _resolve_timeout(args, llm_settings)
+            llm = spec.factory(model=model, reasoning_effort=effort, timeout_seconds=timeout)
             storage.set_setting("llm.active.agent", spec.name)
             storage.set_setting("llm.active.model", model)
             storage.set_setting("llm.active.reasoning_effort", effort)
+            storage.set_setting("llm.active.timeout", str(timeout))
             conn.commit()
             metadata_provider = OEmbedMetadataProvider()
             languages = [item.strip() for item in args.languages.split(",") if item.strip()]
@@ -242,13 +258,15 @@ def _run(args: argparse.Namespace) -> int:
             return 0
 
         if args.command == "worker" and args.queue == "enrichment":
+            llm_settings = storage.get_settings("llm.")
             spec, model, effort = resolve_llm_selection(
-                storage.get_settings("llm."), cli_agent=args.agent,
+                llm_settings, cli_agent=args.agent,
                 cli_model=args.model, cli_effort=args.reasoning_effort,
             )
+            timeout = _resolve_timeout(args, llm_settings)
             report = run_enrichment_worker(
                 storage,
-                spec.factory(model=model, reasoning_effort=effort, timeout_seconds=args.timeout),
+                spec.factory(model=model, reasoning_effort=effort, timeout_seconds=timeout),
                 max_jobs=args.max_jobs,
                 owner=args.owner,
                 commit=conn.commit,
@@ -289,6 +307,12 @@ def _run(args: argparse.Namespace) -> int:
                 YtDlpSubtitleProvider(),
             ]
             languages = [item.strip() for item in args.languages.split(",") if item.strip()]
+            # Read the same setting the daemon reads. A deliberately unset
+            # probe is silent; a broken read is logged and falls through to
+            # "no probe" (escalation without a probe is the documented safe
+            # fallback). Sharing the helper keeps the two entrypoints from
+            # disagreeing on what the probe is.
+            probe_video_id = _safe_load_probe_video_id(storage, queue="transcript")
             report = run_transcript_worker(
                 storage,
                 providers,
@@ -296,6 +320,7 @@ def _run(args: argparse.Namespace) -> int:
                 max_jobs=args.max_jobs,
                 owner=args.owner,
                 commit=conn.commit,
+                probe_video_id=probe_video_id,
             )
             print(
                 f"claimed {report.claimed}  stored {report.stored}  "

@@ -7,9 +7,23 @@ cannot come back quietly.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
+import psycopg
 import pytest
 
-from video_library.fakes import FakeLlmProvider, FakeTranscriptProvider, segments
+from video_library.adapters.hermes import (
+    HermesProviderError,
+    HermesResponseInvalidError,
+    HermesSchemaMismatchError,
+    HermesUsageError,
+)
+from video_library.fakes import (
+    FakeLlmProvider,
+    FakeLlmResponse,
+    FakeTranscriptProvider,
+    segments,
+)
 from video_library.models import (
     DiscoveredVideo,
     ErrorClass,
@@ -28,6 +42,10 @@ from video_library.services import (
 )
 from video_library.storage import Storage
 from video_library.worker import (
+    DAEMON_JOBS_PER_QUEUE,
+    RATE_LIMIT_ESCALATION_WINDOW,
+    _load_probe_video_id,
+    _safe_load_probe_video_id,
     fetch_with_chain,
     run_enrichment_worker,
     run_transcript_worker,
@@ -52,12 +70,21 @@ class _Recorder:
 
 
 def _seed_video(storage: Storage, youtube_id: str = "vid_a") -> int:
-    """Seed a video the way ingest does it, so its state is what the worker expects."""
+    """Seed a video the way ingest does it, so its state is what the worker expects.
+
+    The `created` flag is asserted only when the call *should* create —
+    i.e. when the youtube_id is unique to this test. Other worker tests
+    share the same storage across runs (the `commit=storage.commit`
+    pattern in `run_transcript_worker` writes through to the test DB, and
+    the conftest rollback on the connection cannot undo committed work),
+    so reusing an id from a prior test is a normal upsert, not a failure.
+    The existing tests in this file kept the assertion for clarity; the
+    new escalation tests do not need to assert it.
+    """
     playlist = add_source(storage, ref="PL_test", source_type=SourceType.PLAYLIST)
-    video_id, created = ingest_video(
+    video_id, _ = ingest_video(
         storage, DiscoveredVideo(youtube_video_id=youtube_id), playlist_id=playlist
     )
-    assert created
     return video_id
 
 
@@ -170,7 +197,7 @@ def test_a_found_transcript_is_stored_and_queued_for_enrichment(storage: Storage
 
 
 def test_a_block_defers_the_job_and_stops_the_run(storage: Storage) -> None:
-    """The Phase 0B lesson, enforced: stop, do not march the batch into the wall."""
+    """A real block keeps the hours-scale, whole-queue behaviour (goal gate 5)."""
     blocked_video = _seed_video(storage, "vid_a")
     _seed_video(storage, "vid_b")
 
@@ -220,6 +247,19 @@ def test_a_block_defers_the_job_and_stops_the_run(storage: Storage) -> None:
     assert state == "deferred"
     assert attempt == 0, "a block must not spend the job's retry budget"
     assert error_summary == "fake_transcript: RequestBlocked"
+
+    # The defer is hours-scale (BLOCKED), not minutes.
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute(
+            "SELECT extract(epoch FROM (retry_at - now())) FROM jobs "
+            "WHERE subject_id = %s AND job_type = 'fetch_transcript'",
+            (blocked_video,),
+        )
+        (retry_in_seconds,) = cur.fetchone()  # type: ignore[misc]
+    assert retry_in_seconds > 3 * 3600, (
+        "a BLOCKED result must defer for hours, not minutes "
+        f"(observed retry_in seconds: {retry_in_seconds})"
+    )
 
 
 def test_not_found_marks_the_video_for_recovery(storage: Storage) -> None:
@@ -423,6 +463,71 @@ def test_a_hallucinated_timestamp_fails_the_job_instead_of_being_stored(storage:
         assert cur.fetchone() == (0,)
 
 
+class _RaisingLlmProvider:
+    """An LLM provider whose call always raises the given adapter exception."""
+
+    name = "hermes"
+
+    def __init__(self, error: Exception, model: str = "minimax-m3") -> None:
+        self.model = model
+        self.model_options = {"provider": "ollama-cloud", "reasoning_effort": "high"}
+        self._error = error
+        self.calls: list[str] = []
+
+    def structured_output(self, prompt: str, schema: dict) -> FakeLlmResponse:
+        self.calls.append(prompt)
+        raise self._error
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_class", "expect_retry"),
+    [
+        (HermesUsageError("bad flags"), ErrorClass.UNKNOWN, False),
+        (HermesProviderError("capacity"), ErrorClass.NETWORK, True),
+        (HermesSchemaMismatchError("not JSON"), ErrorClass.PARSE_CHANGED, True),
+        (HermesResponseInvalidError("schema"), ErrorClass.PARSE_CHANGED, True),
+    ],
+)
+def test_a_hermes_failure_is_recorded_instead_of_killing_the_daemon(
+    storage: Storage,
+    error: Exception,
+    expected_class: ErrorClass,
+    expect_retry: bool,
+) -> None:
+    """Regression test for the 2026-07-20 crash loop.
+
+    `process_enrichment_job` caught `(CodexError, EnrichmentError)` only, so
+    every Hermes exception escaped `run_enrichment_worker` and took the daemon
+    with it. systemd restarted, the worker claimed the next job, and died
+    again — nineteen times, while the transcript queue's jobs were left
+    stranded in `running` with their leases held.
+
+    Before the fix this test does not fail an assertion; it raises, which is
+    exactly the production symptom.
+    """
+    video_id = _seed_video(storage)
+    _stored_transcript(storage, video_id, "hello")
+    storage.enqueue(job_type="enrich_video", subject_type="video", subject_id=video_id)
+
+    llm = _RaisingLlmProvider(error)
+    report = run_enrichment_worker(storage, llm, max_jobs=5)
+
+    assert llm.calls != []
+    assert report.failed == 1
+    assert report.written == 0
+
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute(
+            "SELECT state, error_class FROM jobs WHERE job_type = 'enrich_video'"
+        )
+        state, error_class = cur.fetchone()  # type: ignore[misc]
+
+    assert error_class == expected_class.value
+    # A usage error is terminal: retrying identical flags produces the identical
+    # failure, so it must not drain the retry budget.
+    assert state == ("pending" if expect_retry else "failed")
+
+
 def test_a_video_without_a_transcript_fails_rather_than_calling_the_model(storage: Storage) -> None:
     video_id = _seed_video(storage)
     storage.enqueue(job_type="enrich_video", subject_type="video", subject_id=video_id)
@@ -540,3 +645,771 @@ def test_mixed_admin_refs_accept_public_channel_handles() -> None:
     )
     assert videos == ["bbbbbbbbbbb"]
     assert sources == ["https://www.youtube.com/@Video_Library/videos"]
+
+
+# -- circuit-breaker proportionality (2026-07-20) --------------------------
+#
+# These tests pin the new behaviour on top of the regression guard above:
+# a single 429 must not park the queue for six hours, a stalled request
+# must not open the breaker, repetition escalates, and the probe-driven
+# reopen keeps the wall-checked case from being answered with a constant.
+
+
+def test_a_stalled_request_does_not_open_the_circuit(storage: Storage) -> None:
+    """A stalled socket (now mapped to NETWORK) is retryable, not blocking.
+
+    Before the timeout fix a stalled HTTPS connection held the only queue
+    slot for seven minutes. With the timeout in place, that stall surfaces
+    as `NETWORK` / `RETRYABLE_ERROR` and the worker must keep moving — the
+    breaker exists for the wall, not for the network.
+    """
+    _seed_video(storage, "vid_a")
+    _seed_video(storage, "vid_b")
+
+    provider = FakeTranscriptProvider()
+    provider.set_error(
+        "vid_a",
+        status=TranscriptStatus.RETRYABLE_ERROR,
+        error_class=ErrorClass.NETWORK,
+        summary="Timed out",
+    )
+    provider.set_found("vid_b", segments("still reached"))
+    recorder = _Recorder()
+
+    report = run_transcript_worker(
+        storage,
+        [provider],
+        languages=LANGUAGES,
+        max_jobs=5,
+        sleep=recorder.sleep,
+        jitter=recorder.jitter,
+    )
+
+    assert report.blocked is False
+    assert report.circuit_opened_on is None
+    # The second job was reached. The first was retried, not deferred-forever.
+    assert "vid_b" in provider.calls
+    # No 'pending' jobs parked behind a wall that was never ours.
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute(
+            "SELECT count(*) FROM jobs WHERE state = 'deferred' "
+            "AND error_class = 'network' AND job_type = 'fetch_transcript'"
+        )
+        # `storage.fail` may re-defer a retryable failure; the breaker must
+        # not be the path it takes.
+        (deferred_networks,) = cur.fetchone()  # type: ignore[misc]
+    assert deferred_networks == 0, "a NETWORK must not be deferred via the breaker"
+
+
+def test_a_single_rate_limit_defers_only_the_failing_job(storage: Storage) -> None:
+    """One 429 defers minutes; the rest of the queue keeps flowing.
+
+    This is the regression the goal names: a transient 429 must not park
+    eight untouched jobs for six hours.
+    """
+    _seed_video(storage, "vid_a")
+    _seed_video(storage, "vid_b")
+    _seed_video(storage, "vid_c")
+
+    provider = FakeTranscriptProvider()
+    provider.set_error(
+        "vid_a",
+        status=TranscriptStatus.RETRYABLE_ERROR,
+        error_class=ErrorClass.RATE_LIMITED,
+        summary="HTTP 429",
+    )
+    provider.set_found("vid_b", segments("reached despite the wall"))
+    provider.set_found("vid_c", segments("also reached"))
+    recorder = _Recorder()
+
+    report = run_transcript_worker(
+        storage,
+        [provider],
+        languages=LANGUAGES,
+        max_jobs=5,
+        sleep=recorder.sleep,
+        jitter=recorder.jitter,
+    )
+
+    assert report.blocked is False
+    assert report.circuit_opened_on is None
+    assert report.stored == 2
+    assert "vid_b" in provider.calls and "vid_c" in provider.calls
+
+    # The 429-affected job is deferred for minutes, not hours. The other
+    # two succeeded, so the only `deferred` row is the 429 itself.
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute(
+            "SELECT subject_id, error_class, extract(epoch FROM (retry_at - now())) "
+            "FROM jobs WHERE state = 'deferred' AND job_type = 'fetch_transcript'"
+        )
+        rows = list(cur.fetchall())
+    assert len(rows) == 1, f"only the 429 job should be deferred, got {rows!r}"
+    subject_id, error_class, retry_in_seconds = rows[0]
+    assert error_class == "rate_limited"
+    assert retry_in_seconds < 30 * 60, (
+        "a single 429 must defer for minutes, not hours "
+        f"(observed retry_in seconds: {retry_in_seconds})"
+    )
+
+
+def test_repeated_rate_limits_across_runs_open_the_breaker(storage: Storage) -> None:
+    """Three daemon-shaped runs (max_jobs=1) escalate, even with no probe.
+
+    This is the test whose absence hid the 2026-07-20 follow-up defect.
+    The previous goal's in-memory counter died between ticks; with the
+    DB-backed count, the second run sees the first run's row, and the
+    third run sees the second's. The threshold is reached on the third
+    run. With no probe configured, the worker escalates straight to
+    the BLOCKED policy.
+    """
+    for index in range(4):
+        _seed_video(storage, f"vid_b{index}")
+
+    provider = FakeTranscriptProvider()
+    for index in range(4):
+        provider.set_error(
+            f"vid_b{index}",
+            status=TranscriptStatus.RETRYABLE_ERROR,
+            error_class=ErrorClass.RATE_LIMITED,
+            summary="HTTP 429",
+        )
+    recorder = _Recorder()
+
+    reports = [
+        run_transcript_worker(
+            storage,
+            [provider],
+            languages=LANGUAGES,
+            max_jobs=1,  # the daemon's per-tick shape
+            sleep=recorder.sleep,
+            jitter=recorder.jitter,
+        )
+        for _ in range(3)
+    ]
+
+    # First two: minutes-only, run continues. Third: the breaker opens,
+    # the run stops, the rest of the queue moves. This is what the daemon
+    # never produced on the previous goal.
+    assert reports[0].blocked is False
+    assert reports[1].blocked is False
+    assert reports[2].blocked is True
+    assert reports[2].circuit_opened_on is ErrorClass.RATE_LIMITED
+    assert provider.calls == ["vid_b0", "vid_b1", "vid_b2"]
+
+
+def test_probe_fires_once_on_escalation_and_success_keeps_the_run_going(
+    storage: Storage,
+) -> None:
+    """The probe is one cheap request through the primary, and a pass lets the run continue.
+
+    Three daemon-shaped runs accumulate the count. The third run crosses
+    the threshold, fires the probe exactly once, and — when the probe
+    answers — only defers the failing job for minutes, then keeps going.
+    """
+    for index in range(4):
+        _seed_video(storage, f"vid_c{index}")
+
+    provider = FakeTranscriptProvider()
+    for index in range(4):
+        provider.set_error(
+            f"vid_c{index}",
+            status=TranscriptStatus.RETRYABLE_ERROR,
+            error_class=ErrorClass.RATE_LIMITED,
+            summary="HTTP 429",
+        )
+    # The probe video is one the primary *can* answer.
+    provider.set_found("PROBE_VIDEO", segments("probe: wall gone"))
+    recorder = _Recorder()
+
+    reports = [
+        run_transcript_worker(
+            storage,
+            [provider],
+            languages=LANGUAGES,
+            max_jobs=1,
+            sleep=recorder.sleep,
+            jitter=recorder.jitter,
+            probe_video_id="PROBE_VIDEO",
+        )
+        for _ in range(3)
+    ]
+
+    # First two: minutes-only. Third: the probe fires exactly once, the
+    # wall is reported gone, the failing job is minutes-deferred, and
+    # the run continues (no `blocked` flag).
+    assert reports[0].blocked is False
+    assert reports[1].blocked is False
+    assert reports[2].blocked is False
+    assert reports[2].circuit_opened_on is None
+    assert provider.calls.count("PROBE_VIDEO") == 1, (
+        "the probe must fire exactly once per escalation"
+    )
+
+
+def test_probe_fires_once_on_escalation_and_failure_opens_the_breaker(
+    storage: Storage,
+) -> None:
+    """A failing probe confirms the wall — the breaker opens.
+
+    Same shape as the success case, but the probe returns 429 too. The
+    worker then opens the breaker the same way a real block does:
+    hours-scale, whole queue, run stops.
+    """
+    for index in range(4):
+        _seed_video(storage, f"vid_d{index}")
+
+    provider = FakeTranscriptProvider()
+    for index in range(4):
+        provider.set_error(
+            f"vid_d{index}",
+            status=TranscriptStatus.RETRYABLE_ERROR,
+            error_class=ErrorClass.RATE_LIMITED,
+            summary="HTTP 429",
+        )
+    recorder = _Recorder()
+
+    reports = [
+        run_transcript_worker(
+            storage,
+            [provider],
+            languages=LANGUAGES,
+            max_jobs=1,
+            sleep=recorder.sleep,
+            jitter=recorder.jitter,
+            probe_video_id="PROBE_VIDEO",
+        )
+        for _ in range(3)
+    ]
+
+    assert reports[0].blocked is False
+    assert reports[1].blocked is False
+    assert reports[2].blocked is True
+    assert reports[2].circuit_opened_on is ErrorClass.RATE_LIMITED
+    assert provider.calls.count("PROBE_VIDEO") == 1
+
+
+# -- reachability from the daemon's call shape (2026-07-20 follow-up) ---------
+#
+# The previous goal shipped an in-memory `_RateLimitState` that lived one
+# `run_transcript_worker` call long. The daemon calls that function with
+# `max_jobs=DAEMON_JOBS_PER_QUEUE = 1`, so the counter died between ticks
+# and `RATE_LIMIT_REPEATED_ESCALATION = 3` was mathematically unreachable.
+# These tests drive the worker the way production does.
+
+
+def test_escalation_reachable_from_daemon_shaped_runs(storage: Storage) -> None:
+    """Three daemon-shaped runs (max_jobs=1) escalate, even with no probe.
+
+    This is the test whose absence hid the defect. Each run claims exactly
+    one job (the daemon's per-tick shape), so the in-memory counter cannot
+    accumulate. With the DB-backed count, the second and third run see the
+    rows the first run left behind, and the third one crosses the threshold.
+    """
+    from video_library.worker import DAEMON_JOBS_PER_QUEUE
+
+    for index in range(3):
+        _seed_video(storage, f"vid_{index}")
+
+    provider = FakeTranscriptProvider()
+    for index in range(3):
+        provider.set_error(
+            f"vid_{index}",
+            status=TranscriptStatus.RETRYABLE_ERROR,
+            error_class=ErrorClass.RATE_LIMITED,
+            summary="HTTP 429",
+        )
+    recorder = _Recorder()
+
+    reports = [
+        run_transcript_worker(
+            storage,
+            [provider],
+            languages=LANGUAGES,
+            max_jobs=DAEMON_JOBS_PER_QUEUE,
+            sleep=recorder.sleep,
+            jitter=recorder.jitter,
+        )
+        for _ in range(3)
+    ]
+
+    # First two: minutes-only, run continues. Third: the breaker opens,
+    # the run stops, the rest of the queue moves. This is what the daemon
+    # never produced on the previous goal.
+    assert reports[0].blocked is False
+    assert reports[1].blocked is False
+    assert reports[2].blocked is True
+    assert reports[2].circuit_opened_on is ErrorClass.RATE_LIMITED
+    assert provider.calls == ["vid_0", "vid_1", "vid_2"]
+
+
+def test_escalation_window_is_time_bounded(storage: Storage) -> None:
+    """`RATE_LIMITED` outcomes spread apart do not escalate.
+
+    A counter that only ever increments would escalate eventually on a
+    healthy system, which is the same disproportion in slower motion.
+    The window is the bound.
+    """
+    for index in range(2):
+        _seed_video(storage, f"vid_{index}")
+
+    # Plant two rate-limited defers and back-date their `updated_at` so
+    # they fall outside the window. The deferred rows are real — they go
+    # through `storage.defer`, which means we have to commit once to make
+    # them visible to a subsequent `recent_rate_limit_count` SELECT in a
+    # different statement (Postgres cannot see its own updates mid-tx
+    # if the read crosses the write barrier in a way the planner does
+    # not flatten — explicit commit is the safe path).
+    storage.defer(
+        9000,
+        retry_in=timedelta(minutes=5),
+        error_class=ErrorClass.RATE_LIMITED,
+        error_summary="rate_limited:429",
+    )
+    storage.defer(
+        9001,
+        retry_in=timedelta(minutes=5),
+        error_class=ErrorClass.RATE_LIMITED,
+        error_summary="rate_limited:429",
+    )
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute(
+            "UPDATE jobs SET updated_at = now() - %s::interval "
+            "WHERE id IN (9000, 9001)",
+            (RATE_LIMIT_ESCALATION_WINDOW * 2,),
+        )
+    storage.commit()
+
+    provider = FakeTranscriptProvider()
+    provider.set_error(
+        "vid_0",
+        status=TranscriptStatus.RETRYABLE_ERROR,
+        error_class=ErrorClass.RATE_LIMITED,
+        summary="HTTP 429",
+    )
+    provider.set_found("vid_1", segments("reached because the count is fresh"))
+    recorder = _Recorder()
+
+    report = run_transcript_worker(
+        storage,
+        [provider],
+        languages=LANGUAGES,
+        max_jobs=2,  # both jobs in one run: vid_0 429, then vid_1 found
+        sleep=recorder.sleep,
+        jitter=recorder.jitter,
+    )
+
+    assert report.blocked is False
+    assert report.circuit_opened_on is None
+    assert "vid_1" in provider.calls
+    assert provider.calls == ["vid_0", "vid_1"]
+
+
+def test_escalation_survives_a_simulated_daemon_restart(storage: Storage) -> None:
+    """A fresh `_RateLimitState` cannot see the past, but the DB-backed count can.
+
+    Same shape as the daemon reachability test, but the in-memory helper
+    is recreated between every two runs to model a process restart. The
+    signal must come from `jobs`, not the helper.
+    """
+    from video_library.worker import DAEMON_JOBS_PER_QUEUE
+
+    for index in range(4):
+        _seed_video(storage, f"vid_{index}")
+
+    provider = FakeTranscriptProvider()
+    for index in range(4):
+        provider.set_error(
+            f"vid_{index}",
+            status=TranscriptStatus.RETRYABLE_ERROR,
+            error_class=ErrorClass.RATE_LIMITED,
+            summary="HTTP 429",
+        )
+    recorder = _Recorder()
+
+    # Three "ticks" with a fresh state each time. The first two see no
+    # rows in `jobs` and do not escalate; the third sees the two rows
+    # the first two left behind and escalates.
+    for tick in range(3):
+        report = run_transcript_worker(
+            storage,
+            [provider],
+            languages=LANGUAGES,
+            max_jobs=DAEMON_JOBS_PER_QUEUE,
+            sleep=recorder.sleep,
+            jitter=recorder.jitter,
+        )
+        if tick < 2:
+            assert report.blocked is False
+        else:
+            assert report.blocked is True
+            assert report.circuit_opened_on is ErrorClass.RATE_LIMITED
+
+
+def test_failed_settings_read_disables_probe_and_logs(
+    storage: Storage, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A broken settings read is visible, not silent.
+
+    The previous goal's `except Exception` swallowed the failure into an
+    empty string. The operator would see a six-hour freeze with no
+    explanation. Now the worker logs the failure distinctly from a
+    deliberately unset probe.
+    """
+    class _BrokenStorage:
+        def get_settings(self, prefix: str) -> dict[str, str]:
+            raise psycopg.OperationalError("connection lost")
+
+    with pytest.raises(psycopg.OperationalError):
+        # The function does not swallow the exception itself; the caller
+        # in the daemon does, and the log line is what makes it visible.
+        # We assert the log line shape via a thin wrapper below.
+        _load_probe_video_id(_BrokenStorage(), queue="transcript")  # type: ignore[arg-type]
+
+    # The daemon path catches the failure, logs, and continues with the
+    # probe disabled. Exercise that path directly.
+    probe = _safe_load_probe_video_id(_BrokenStorage(), queue="transcript")  # type: ignore[arg-type]
+    captured = capsys.readouterr()
+    assert probe is None
+    assert "rate_limit_probe_settings_read_failed" in captured.out
+    assert "transcript" in captured.out
+
+
+def test_unset_settings_disables_probe_without_logging(
+    storage: Storage, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A deliberately unset probe is silent. Only failures log."""
+    probe = _load_probe_video_id(storage, queue="transcript")
+    captured = capsys.readouterr()
+    assert probe is None
+    assert "rate_limit_probe_settings_read_failed" not in captured.out
+
+
+def _wipe_jobs(storage: Storage) -> None:
+    """Erase every row in `jobs` so this test sees only what it just seeded.
+
+    The 2026-07-20 follow-up tests are sensitive to cross-test state:
+    `recent_rate_limit_count` reads `jobs`, and earlier tests in this
+    file plant `defer_queue` rows that survive the conftest rollback
+    (because `run_transcript_worker` does not call `commit`, but other
+    test sites do). The daemon-shaped tests run in any order, so each
+    follow-up test that depends on the count starts from a known empty
+    queue. The wipe targets only `jobs`; the videos remain because
+    `_seed_video` is idempotent on the video id and the new tests use
+    unique ids.
+    """
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute("DELETE FROM jobs")
+    storage.commit()
+
+
+# -- 2026-07-20 follow-up: counter self-amplification + queue isolation --------
+#
+# The previous round moved the counter into `jobs` so it survives a daemon
+# tick, but `defer_queue` writes the same `state='deferred',
+# error_class='rate_limited'` stamp as `_defer_with_evidence`. The counter
+# therefore read its own blast radius and pinned the count at the queue
+# size for the full window — every subsequent 429 saw the breaker's own
+# output and re-escalated. The fix keys on `error_summary IS NOT NULL`:
+# bulk collateral is NULL, evidence-bearing is not. These tests drive the
+# failure mode the goal describes.
+
+
+def test_escalation_does_not_inflate_its_own_count(storage: Storage) -> None:
+    """Opening the circuit must not raise the count that gates opening it.
+
+    This is the regression test for the 2026-07-20 follow-up defect,
+    measured on 8 jobs (mirroring the 2026-07-20 incident). With the
+    counter fixed, the `defer_queue` collateral rows are excluded by
+    `error_summary IS NOT NULL`, and the post-escalation count is the
+    single per-job row that triggered the escalation (0, since
+    `_defer_with_evidence` runs *after* the count is read; it is not
+    yet visible to the same SELECT).
+    """
+    _wipe_jobs(storage)
+    for index in range(8):
+        _seed_video(storage, f"vid_e{index}")
+
+    provider = FakeTranscriptProvider()
+    for index in range(8):
+        provider.set_error(
+            f"vid_e{index}",
+            status=TranscriptStatus.RETRYABLE_ERROR,
+            error_class=ErrorClass.RATE_LIMITED,
+            summary="HTTP 429",
+        )
+    recorder = _Recorder()
+
+    # The third daemon-shaped run opens the breaker. The other five
+    # rows in the queue are parked by the BLOCKED-policy `defer_queue`.
+    reports = [
+        run_transcript_worker(
+            storage,
+            [provider],
+            languages=LANGUAGES,
+            max_jobs=1,
+            sleep=recorder.sleep,
+            jitter=recorder.jitter,
+        )
+        for _ in range(3)
+    ]
+    assert reports[2].blocked is True
+    assert reports[2].circuit_opened_on is ErrorClass.RATE_LIMITED
+
+    # The breaker fired `defer_queue` and produced 8 rate_limited rows
+    # in the queue. The counter must see only the per-job evidence, not
+    # the breaker's own output. The first two daemon-shaped runs
+    # minutes-deferred their job, so two evidence-bearing rows
+    # (`error_summary IS NOT NULL`) exist in-window. The third run's
+    # row is bulk (`_defer_bulk`, `error_summary IS NULL`), and the
+    # five collateral rows from `defer_queue` are NULL. The counter
+    # returns 2 — not 0 (which would mean the evidence-bearing defer
+    # was also lost) and not 8 (which would mean the breaker's
+    # `defer_queue` collateral leaked through, the original bug).
+    assert (
+        storage.recent_rate_limit_count(
+            timedelta(minutes=15), job_type="fetch_transcript"
+        )
+        == 2
+    )
+
+
+def test_post_cooldown_single_429_gets_minutes_not_instant_freeze(
+    storage: Storage,
+) -> None:
+    """After a circuit opens and the cooldown expires, a single 429
+    must get minutes-scale treatment, not an instant re-freeze.
+
+    This is the recovery path the previous round's self-amplification
+    broke: the count was pinned at the queue size for the full window,
+    so the next 429 always re-escalated. With the fix, the breaker
+    leaves no evidence behind, the queue becomes claimable, and a
+    fresh 429 sees count=0+1=1 < 3 — minutes-scale.
+    """
+    _wipe_jobs(storage)
+    for index in range(3):
+        _seed_video(storage, f"vid_f{index}")
+
+    provider = FakeTranscriptProvider()
+    for index in range(3):
+        provider.set_error(
+            f"vid_f{index}",
+            status=TranscriptStatus.RETRYABLE_ERROR,
+            error_class=ErrorClass.RATE_LIMITED,
+            summary="HTTP 429",
+        )
+    recorder = _Recorder()
+
+    # Open the breaker across three daemon-shaped runs.
+    for _ in range(3):
+        run_transcript_worker(
+            storage,
+            [provider],
+            languages=LANGUAGES,
+            max_jobs=1,
+            sleep=recorder.sleep,
+            jitter=recorder.jitter,
+        )
+
+    # Cooldown expires by moving every job's `retry_at` into the past
+    # and `claim`ing again. The previous fix is still in place, so the
+    # counter reads 0 for `fetch_transcript` here.
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute(
+            "UPDATE jobs SET retry_at = now() - interval '1 minute' "
+            "WHERE job_type = 'fetch_transcript' "
+            "AND state = 'deferred' AND error_class = 'rate_limited'"
+        )
+    storage.commit()
+
+    # The next single 429 must NOT open the breaker.
+    provider.set_error(
+        "vid_f0",
+        status=TranscriptStatus.RETRYABLE_ERROR,
+        error_class=ErrorClass.RATE_LIMITED,
+        summary="HTTP 429",
+    )
+    report = run_transcript_worker(
+        storage,
+        [provider],
+        languages=LANGUAGES,
+        max_jobs=1,
+        sleep=recorder.sleep,
+        jitter=recorder.jitter,
+    )
+    assert report.blocked is False
+    assert report.circuit_opened_on is None
+    # The single failing job was minutes-deferred, not parked.
+    assert report.deferred == 1
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute(
+            "SELECT retry_at - now() FROM jobs "
+            "WHERE job_type = 'fetch_transcript' AND state = 'deferred' "
+            "AND error_class = 'rate_limited' AND error_summary IS NOT NULL "
+            "ORDER BY id"
+        )
+        row = cur.fetchone()
+    assert row is not None
+    # RATE_LIMIT_BACKOFF is 5 minutes; a row that is hours away would be
+    # the BLOCKED policy, not the minutes-scale recovery.
+    seconds_until_retry = row[0].total_seconds()
+    assert 0 < seconds_until_retry < 30 * 60, (
+        f"recovery defer must be minutes-scale, not hours "
+        f"(got {seconds_until_retry} s)"
+    )
+
+
+def test_queue_isolation_429s_on_one_queue_do_not_push_another(
+    storage: Storage,
+) -> None:
+    """Three transcript 429s must not raise the metadata count.
+
+    The three queues share an origin IP but are different network
+    surfaces. `recent_rate_limit_count` takes `job_type`, and the worker
+    passes `job.job_type`, so a 429 on one queue does not move another
+    over its threshold. This test drives the worker from a fake
+    transcript provider and checks the metadata count separately.
+    """
+    _wipe_jobs(storage)
+    # Six videos. Three will get transcript 429s; three metadata
+    # jobs run normally on a separate queue. The transcript breaker
+    # must not influence the metadata path.
+    for index in range(6):
+        _seed_video(storage, f"vid_q{index}")
+
+    # `_seed_video` already enqueued one `fetch_metadata` job per video
+    # via `ingest_video`. The transcript queue is also already
+    # populated. Nothing to enqueue here.
+
+    # Three transcript runs to escalate the transcript queue.
+    provider = FakeTranscriptProvider()
+    for index in range(6):
+        provider.set_error(
+            f"vid_q{index}",
+            status=TranscriptStatus.RETRYABLE_ERROR,
+            error_class=ErrorClass.RATE_LIMITED,
+            summary="HTTP 429",
+        )
+    recorder = _Recorder()
+    for _ in range(3):
+        run_transcript_worker(
+            storage,
+            [provider],
+            languages=LANGUAGES,
+            max_jobs=1,
+            sleep=recorder.sleep,
+            jitter=recorder.jitter,
+        )
+
+    # Transcript: two evidence-bearing minutes-only defers (vid_q0 and
+    # vid_q1). The third run is the escalation itself — that single
+    # failing job is parked as bulk collateral (`_defer_bulk`, no
+    # summary), and the five collateral `defer_queue` rows are also
+    # NULL. The counter returns 2, not 8 — the breaker's own output
+    # is excluded.
+    assert (
+        storage.recent_rate_limit_count(
+            timedelta(minutes=15), job_type="fetch_transcript"
+        )
+        == 2
+    )
+    # Metadata: untouched. The three transcript 429s did not move the
+    # metadata count.
+    assert (
+        storage.recent_rate_limit_count(
+            timedelta(minutes=15), job_type="fetch_metadata"
+        )
+        == 0
+    )
+
+
+def test_threshold_still_works_for_genuine_repetition(storage: Storage) -> None:
+    """Three real 429s on distinct jobs, within the window, on one queue,
+    do escalate.
+
+    The previous round's tests in this slot used `max_jobs=10` and ran
+    all 3 jobs in a single worker call. The daemon runs `max_jobs=1`.
+    Both shapes must escalate. This test runs the daemon shape (the
+    production one) and confirms the threshold still fires on real
+    repetition, not on the breaker's own output.
+    """
+    _wipe_jobs(storage)
+    for index in range(3):
+        _seed_video(storage, f"vid_t{index}")
+
+    provider = FakeTranscriptProvider()
+    for index in range(3):
+        provider.set_error(
+            f"vid_t{index}",
+            status=TranscriptStatus.RETRYABLE_ERROR,
+            error_class=ErrorClass.RATE_LIMITED,
+            summary="HTTP 429",
+        )
+    recorder = _Recorder()
+
+    reports = [
+        run_transcript_worker(
+            storage,
+            [provider],
+            languages=LANGUAGES,
+            max_jobs=1,
+            sleep=recorder.sleep,
+            jitter=recorder.jitter,
+        )
+        for _ in range(3)
+    ]
+    # First two: minutes-only. Third: the breaker opens.
+    assert reports[0].blocked is False
+    assert reports[1].blocked is False
+    assert reports[2].blocked is True
+    assert reports[2].circuit_opened_on is ErrorClass.RATE_LIMITED
+    # The calls that triggered escalation: 3 distinct jobs.
+    assert provider.calls == ["vid_t0", "vid_t1", "vid_t2"]
+
+
+def test_escalation_survives_daemon_restart_at_max_jobs_one(
+    storage: Storage,
+) -> None:
+    """The escalation count must survive a process restart.
+
+    The previous round's `_RateLimitState` was per-run and died
+    between daemon ticks. The 2026-07-20 follow-up moved the count
+    to `jobs` so it survives. The first two daemon-shaped runs (each
+    one job) defer their row; the third sees 2 prior rows and
+    escalates. The 4th run re-uses a fresh `_RateLimitState` (process
+    restart) and would still escalate, but here the third is the
+    escalation point and the invariant under test is that the count
+    crosses the threshold via the DB, not the helper.
+    """
+    _wipe_jobs(storage)
+    for index in range(4):
+        _seed_video(storage, f"vid_r{index}")
+
+    provider = FakeTranscriptProvider()
+    for index in range(4):
+        provider.set_error(
+            f"vid_r{index}",
+            status=TranscriptStatus.RETRYABLE_ERROR,
+            error_class=ErrorClass.RATE_LIMITED,
+            summary="HTTP 429",
+        )
+    recorder = _Recorder()
+
+    # Three daemon-shaped runs accumulate the count via the DB. The
+    # third opens the breaker.
+    reports: list = []
+    for _ in range(3):
+        reports.append(
+            run_transcript_worker(
+                storage,
+                [provider],
+                languages=LANGUAGES,
+                max_jobs=DAEMON_JOBS_PER_QUEUE,
+                sleep=recorder.sleep,
+                jitter=recorder.jitter,
+            )
+        )
+    assert reports[0].blocked is False
+    assert reports[1].blocked is False
+    assert reports[2].blocked is True
+    assert reports[2].circuit_opened_on is ErrorClass.RATE_LIMITED

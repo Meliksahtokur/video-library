@@ -480,6 +480,7 @@ def create_app(dsn: str | None = None) -> FastAPI:
         agent = await _form_field(request, "agent")
         model = await _form_field(request, "model")
         reasoning_effort = await _form_field(request, "reasoning_effort")
+        timeout = await _form_field(request, "timeout")
         spec = discover_agents().get(agent)
         if spec is None:
             return agents_fragment(request, conn, message="Selected agent is not available.", message_is_error=True)
@@ -487,9 +488,14 @@ def create_app(dsn: str | None = None) -> FastAPI:
             return agents_fragment(request, conn, message="Selected model is not available for this agent.", message_is_error=True)
         if reasoning_effort not in spec.reasoning_efforts:
             return agents_fragment(request, conn, message="Selected reasoning effort is not available for this agent.", message_is_error=True)
-        Storage(conn).set_agent_selection(
-            agent=agent, model=model, reasoning_effort=reasoning_effort
-        )
+        if timeout.isdigit() and 10 <= int(timeout) <= 7200:
+            Storage(conn).set_agent_selection(
+                agent=agent, model=model, reasoning_effort=reasoning_effort, timeout=timeout
+            )
+        else:
+            Storage(conn).set_agent_selection(
+                agent=agent, model=model, reasoning_effort=reasoning_effort
+            )
         conn.commit()
         return agents_fragment(request, conn, message="Saved. Restart the worker to apply.")
 

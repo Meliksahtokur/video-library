@@ -7,6 +7,12 @@ import shutil
 from dataclasses import dataclass, replace
 from typing import Callable
 
+from video_library.adapters.cmd import (
+    CMD_REASONING_EFFORTS,
+    DEFAULT_MODEL as CMD_DEFAULT_MODEL,
+    DEFAULT_REASONING_EFFORT as CMD_DEFAULT_REASONING_EFFORT,
+    CmdLlmProvider,
+)
 from video_library.adapters.codex import (
     DEFAULT_MODEL,
     DEFAULT_REASONING_EFFORT,
@@ -49,6 +55,21 @@ CODEX_SPEC = AgentSpec(
 )
 AGENT_SPECS = {CODEX_SPEC.name: CODEX_SPEC}
 DEFAULT_AGENT = "codex"
+
+CMD_MODELS = ("deepseek-v4-flash", "deepseek-v4-pro")
+
+CMD_SPEC = AgentSpec(
+    name="cmd",
+    binary="cmd",
+    models=CMD_MODELS,
+    default_model=CMD_DEFAULT_MODEL,
+    reasoning_efforts=CMD_REASONING_EFFORTS,
+    default_reasoning_effort=CMD_DEFAULT_REASONING_EFFORT,
+    factory=lambda *, model, reasoning_effort, timeout_seconds: CmdLlmProvider(
+        model=model, reasoning_effort=reasoning_effort, timeout_seconds=timeout_seconds
+    ),
+)
+AGENT_SPECS[CMD_SPEC.name] = CMD_SPEC
 
 
 # Hermes is a special case: the static parts are kept at import time but the

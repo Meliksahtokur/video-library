@@ -92,10 +92,12 @@ class Storage:
                 (key, json.dumps(value)),
             )
 
-    def set_agent_selection(self, *, agent: str, model: str, reasoning_effort: str) -> None:
+    def set_agent_selection(self, *, agent: str, model: str, reasoning_effort: str, timeout: str | None = None) -> None:
         self.set_setting("llm.agent", agent)
         self.set_setting("llm.model", model)
         self.set_setting("llm.reasoning_effort", reasoning_effort)
+        if timeout is not None:
+            self.set_setting("llm.timeout", timeout)
 
     # -- worker liveness ----------------------------------------------------
 
@@ -784,7 +786,7 @@ class Storage:
         subject_type: str,
         subject_id: int,
         input_hash: str = "",
-        max_attempts: int = 3,
+        max_attempts: int = 5,
     ) -> int | None:
         """Queue work. Returns the job id, or None if an active job already exists.
 
@@ -927,11 +929,21 @@ class Storage:
         retry_in: timedelta,
         error_class: ErrorClass,
         error_summary: str | None = None,
+        observed_rate_limit: bool = False,
     ) -> None:
         """Park a job without spending an attempt.
 
         A provider-wide block is not this job's fault. Charging it an attempt would
         burn the retry budget of work that never actually ran (the Phase 0B lesson).
+
+        `observed_rate_limit` says "this job really did hit a 429", and is the
+        only thing that stamps `rate_limited_at` — the column the escalation
+        counter reads. It is an explicit argument rather than something inferred
+        from `error_class` or from `error_summary` being non-NULL, because the
+        breaker also defers jobs it merely *parked*, and those two must never be
+        confused. Inferring it would force the caller to suppress the diagnostic
+        in order to stay out of the counter, which is how the reason for opening
+        the circuit went missing in the first place.
         """
         with self._conn.cursor() as cur:
             cur.execute(
@@ -944,11 +956,85 @@ class Storage:
                        lease_expires_at = NULL,
                        error_class = %s,
                        error_summary = %s,
+                       -- Stamped only when the caller says this job actually
+                       -- observed a rate limit. The breaker's own defers —
+                       -- collateral `defer_queue`, and the escalating job it
+                       -- parks — must never write it, or the circuit would
+                       -- refresh the clock on the evidence it later reads.
+                       -- An earlier stamp survives a defer for a different
+                       -- reason; the escalation window bounds it.
+                       rate_limited_at = CASE
+                           WHEN %s THEN now()
+                           ELSE rate_limited_at
+                       END,
                        updated_at = now()
                  WHERE id = %s
                 """,
-                (retry_in, error_class.value, error_summary, job_id),
+                (
+                    retry_in,
+                    error_class.value,
+                    error_summary,
+                    observed_rate_limit,
+                    job_id,
+                ),
             )
+
+    def recent_rate_limit_count(
+        self, window: timedelta, *, job_type: str, exclude_job_id: int | None = None
+    ) -> int:
+        """How many single-job `RATE_LIMITED` defers happened on one queue
+        in the last `window`.
+
+        The escalation counter lives in `jobs` rather than in a `run_*_worker`
+        call: a daemon tick claims one job and returns, so any in-memory state
+        dies between ticks. The signal has to survive a process boundary, and
+        it has to be observable from a row query (so the next incident can
+        read it without re-running anything).
+
+        The invariant: **opening the circuit must not change the count that
+        decides whether to open the circuit** — neither by adding rows nor by
+        refreshing the clock on rows already there.
+
+        That rules out both of the obvious columns:
+
+        - `state = 'deferred' AND error_class = 'rate_limited'` is the stamp
+          the breaker's own collateral `defer_queue` writes. It is *not*
+          evidence of a 429; it is the breaker's own output.
+        - `updated_at` means "when was this row last touched", not "when did
+          this job observe a 429" — and `defer_queue` touches every claimable
+          row. Counting on it resurrected expired evidence: measured
+          2026-07-20, a 40-minute-old rate limit reappeared inside a
+          15-minute window as soon as the circuit opened once.
+
+        So the count reads `rate_limited_at`, written only by the per-job
+        `defer` path (migration 0009) and never by `defer_queue`. It records
+        the event, so it ages out on schedule no matter what the breaker does
+        afterwards.
+
+        `job_type` scopes the count to one queue — the three queues share an
+        origin IP but are different network surfaces, and a 429 on one does
+        not push another over its threshold.
+
+        `exclude_job_id` leaves out the job the caller is deciding about. The
+        caller reads this count and then adds one for the 429 in hand; without
+        the exclusion, a job that was rate limited earlier in the window and is
+        now being retried would be counted twice — once from its own stale
+        stamp and once as the current outcome.
+        """
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT count(*)
+                  FROM jobs
+                 WHERE job_type = %s
+                   AND rate_limited_at >= now() - %s::interval
+                   AND (%s::bigint IS NULL OR id <> %s)
+                """,
+                (job_type, window, exclude_job_id, exclude_job_id),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            return int(row[0])
 
     def defer_queue(
         self,

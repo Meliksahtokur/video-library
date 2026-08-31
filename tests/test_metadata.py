@@ -172,7 +172,14 @@ def test_a_found_metadata_job_fills_the_publisher_columns(storage: Storage) -> N
         assert cur.fetchone() == ("Real Title", "Real Channel", "@Real")
 
 
-def test_a_block_defers_the_whole_queue_and_stops(storage: Storage) -> None:
+def test_a_rate_limit_defers_only_the_failing_job(storage: Storage) -> None:
+    """2026-07-20 lesson: a single 429 must not park the whole queue for hours.
+
+    Two videos are seeded. Both come back as `RATE_LIMITED`. The first one
+    defers the job for minutes; the second also defers for minutes because
+    the worker's repetition counter is below the escalation threshold. No
+    other claimable jobs are parked and the circuit does not open.
+    """
     _seed_video(storage, "vid_one")
     _seed_video(storage, "vid_two")
     provider = _StubMetadataProvider(
@@ -185,11 +192,60 @@ def test_a_block_defers_the_whole_queue_and_stops(storage: Storage) -> None:
 
     report = run_metadata_worker(storage, provider, max_jobs=5)
 
-    # One claimed and hit the wall; the rest of the queue is parked, not marched in.
-    assert report.blocked
-    assert report.circuit_opened_on is ErrorClass.RATE_LIMITED
+    assert report.blocked is False
+    assert report.circuit_opened_on is None
+    assert report.deferred == 2
+    assert len(provider.calls) == 2
+
+    # The retry window is minutes, not hours. `RATE_LIMIT_BACKOFF` is 5
+    # minutes; with the seconds-precision datetime subtraction it ends up as
+    # a few hundred seconds at most, never ~6 hours.
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute(
+            "SELECT extract(epoch FROM (retry_at - now())) FROM jobs "
+            "WHERE job_type = 'fetch_metadata' AND state = 'deferred'"
+        )
+        retry_in_seconds = [row[0] for row in cur.fetchall()]
+    assert retry_in_seconds, "the failing jobs should be deferred"
+    assert max(retry_in_seconds) < 30 * 60, (
+        "a single 429 must defer for minutes, not hours "
+        f"(observed retry_in seconds: {retry_in_seconds})"
+    )
+
+
+def test_a_block_defers_the_whole_queue_and_stops(storage: Storage) -> None:
+    """A real block keeps the hours-scale, whole-queue behaviour (goal gate 5)."""
+    _seed_video(storage, "vid_one")
+    _seed_video(storage, "vid_two")
+    provider = _StubMetadataProvider(
+        MetadataResult(
+            status=TranscriptStatus.RETRYABLE_ERROR,
+            provider="stub_metadata",
+            error_class=ErrorClass.BLOCKED,
+        )
+    )
+
+    report = run_metadata_worker(storage, provider, max_jobs=5)
+
+    # Hours-scale, whole queue, run stops — the behaviour we are deliberately
+    # keeping. A regression on this is the failure mode the goal is protecting
+    # against the other way: the breaker becoming too lenient.
+    assert report.blocked is True
+    assert report.circuit_opened_on is ErrorClass.BLOCKED
     assert report.deferred == 2
     assert len(provider.calls) == 1
+
+    with storage._conn.cursor() as cur:  # noqa: SLF001
+        cur.execute(
+            "SELECT extract(epoch FROM (retry_at - now())) FROM jobs "
+            "WHERE job_type = 'fetch_metadata' AND state = 'deferred'"
+        )
+        retry_in_seconds = [row[0] for row in cur.fetchall()]
+    assert retry_in_seconds
+    assert min(retry_in_seconds) > 3 * 3600, (
+        "a real block must defer for hours, not minutes "
+        f"(observed retry_in seconds: {retry_in_seconds})"
+    )
 
 
 def test_a_private_video_fails_without_retry(storage: Storage) -> None:

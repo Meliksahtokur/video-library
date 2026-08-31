@@ -2,7 +2,7 @@
   <p class="panel-kicker">LLM worker</p>
   <h2 id="agents-heading">Agent and model</h2>
   {% if active %}
-  <p>Running: {{ active.agent }} · {{ active.model }} · {{ active.reasoning_effort }}</p>
+  <p>Running: {{ active.agent }} · {{ active.model }} · {{ active.reasoning_effort }} · {{ active.timeout }}s timeout</p>
   {% else %}
   <p>Running: unknown (worker not started)</p>
   {% endif %}
@@ -22,6 +22,8 @@
     <select id="reasoning-effort-select" name="reasoning_effort" data-effort-select>
       {% for effort in selected_spec.reasoning_efforts %}<option value="{{ effort }}" {% if effort == selected.reasoning_effort %}selected{% endif %}>{{ effort }}</option>{% endfor %}
     </select>
+    <label for="timeout-input">Timeout (seconds)</label>
+    <input type="number" id="timeout-input" name="timeout" value="{{ selected.timeout }}" min="10" max="7200" step="10">
     <button type="submit">Save selection</button>
   </form>
   <script type="application/json" data-agent-catalog>{{ agent_catalog_json | safe }}</script>

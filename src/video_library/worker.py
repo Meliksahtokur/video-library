@@ -12,7 +12,19 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 
+import psycopg
+
+from video_library.adapters.cmd import (
+    CmdError,
+    CmdProviderError,
+    CmdUsageError,
+)
 from video_library.adapters.codex import CodexError
+from video_library.adapters.hermes import (
+    HermesError,
+    HermesProviderError,
+    HermesUsageError,
+)
 from video_library.enrichment import (
     ARTIFACT_TYPE,
     BOOTSTRAP_TAXONOMY_VERSION,
@@ -47,13 +59,39 @@ PACING_MIN_SECONDS = 4.0
 PACING_MAX_SECONDS = 8.0
 BLOCK_COOLDOWN = timedelta(hours=6)
 RETRY_BACKOFF = timedelta(minutes=10)
+# A 429 cleared in 9 minutes on 2026-07-20, so minutes-scale defer is
+# proportionate. Deliberate starting value: 5 minutes lets a single job
+# re-probe fast while the rest of the queue is not parked. The repetition
+# counter is observable via the worker report, so the next incident can
+# correct it from a number, not a guess.
+RATE_LIMIT_BACKOFF = timedelta(minutes=5)
+# Escalate to the BLOCKED policy after this many RATE_LIMITED outcomes
+# observed within `RATE_LIMIT_ESCALATION_WINDOW`. A single 429 is a pacing
+# signal; a run of them is closer to a ban surface and warrants the
+# hours-scale defer. The count is read from `jobs` (see
+# `recent_rate_limit_count`) so a daemon tick that processes one job can
+# still see the row an earlier tick wrote.
+RATE_LIMIT_REPEATED_ESCALATION = 3
+# The window in which `recent_rate_limit_count` looks for prior 429 rows.
+# Deliberate starting value: long enough that a daemon that ticks every
+# 60 s still accumulates the count across a few minutes, short enough
+# that a healthy system that gets one 429 per hour will never escalate.
+# 15 min is well under `BLOCK_COOLDOWN = 6h` and well over `PACING_MAX_SECONDS`.
+RATE_LIMIT_ESCALATION_WINDOW = timedelta(minutes=15)
+# Setting key read at escalation time. Empty / unset means the worker does
+# not probe and escalates straight to the BLOCKED policy — a human must opt
+# in to probe traffic. Set this to a stable, well-cached public video id
+# only when the operator has decided the probe is safe for this origin.
+RATE_LIMIT_PROBE_SETTING_KEY = "transcript.rate_limit_probe_video_id"
 DAEMON_JOBS_PER_QUEUE = 1
 DAEMON_MAX_IDLE_SECONDS = 60.0
 DEFAULT_HEARTBEAT_SECONDS = 30.0
 
 # A block is provider-wide, so trying the fallback means aiming more traffic at
 # the same origin from the same IP that just refused us. These classes stop the
-# chain instead of advancing it.
+# chain instead of advancing it. The *worker* decides what to do with them:
+# BLOCKED keeps hours-scale behaviour; RATE_LIMITED is minutes-scale and only
+# escalates after observed repetition (see `_handle_blocking_outcome`).
 BLOCKING_ERRORS = frozenset({ErrorClass.BLOCKED, ErrorClass.RATE_LIMITED})
 
 
@@ -106,12 +144,372 @@ def _sleep_seconds(jitter: Callable[[float, float], float]) -> float:
     return jitter(PACING_MIN_SECONDS, PACING_MAX_SECONDS)
 
 
+def _summary(provider: str, error_class: ErrorClass, raw: str | None) -> str:
+    """Build the `error_summary` the worker writes back to the `jobs` table.
+
+    The provider name is preserved so an operator can tell the two providers
+    apart from a row alone. The upstream diagnostic is the adapter's job; the
+    fallback here is the class name, so an empty adapter summary never collapses
+    a 429 into "blocked".
+    """
+    return f"{provider}: {raw or error_class.value}"
+
+
+def _defer_with_evidence(
+    storage: Storage,
+    job: Job,
+    *,
+    retry_in: timedelta,
+    error_class: ErrorClass,
+    error_summary: str,
+) -> None:
+    """Defer one job and record the evidence the breaker needs to be debugged later.
+
+    Writes `error_summary` so the next incident can read the reason from
+    `jobs` without re-running anything, and stamps `rate_limited_at` when the
+    class is `RATE_LIMITED` — this is the path a job takes when it genuinely
+    observed a 429, so it is the only path that feeds the escalation counter.
+    """
+    storage.defer(
+        job.id,
+        retry_in=retry_in,
+        error_class=error_class,
+        error_summary=error_summary,
+        observed_rate_limit=error_class is ErrorClass.RATE_LIMITED,
+    )
+
+
+def _defer_bulk(
+    storage: Storage,
+    job: Job,
+    *,
+    retry_in: timedelta,
+    error_class: ErrorClass,
+    error_summary: str,
+) -> None:
+    """Defer one job as part of the breaker's own blast radius.
+
+    Records the diagnostic like any other defer — the job that tripped the
+    breaker is precisely the row an operator will read first, so blanking its
+    reason is the opposite of what we want. What this helper withholds is
+    `observed_rate_limit`: the breaker's *action* on this job is not a fresh
+    429 observation, so it must not feed the counter that decided the action.
+
+    Keeping those two independent is the point. An earlier design suppressed
+    `error_summary` to stay out of the counter, which bought a correct count by
+    destroying the diagnostic.
+    """
+    storage.defer(
+        job.id,
+        retry_in=retry_in,
+        error_class=error_class,
+        error_summary=error_summary,
+        observed_rate_limit=False,
+    )
+
+
+def _defer_queue_with_evidence(
+    storage: Storage,
+    job: Job,
+    *,
+    retry_in: timedelta,
+    error_class: ErrorClass,
+) -> int:
+    """Defer the rest of the claimable queue and return how many moved."""
+    return storage.defer_queue(
+        job_type=job.job_type,
+        retry_in=retry_in,
+        error_class=error_class,
+        exclude_job_id=job.id,
+    )
+
+
+def _open_blocking_circuit(
+    storage: Storage,
+    job: Job,
+    result_error_class: ErrorClass,
+    *,
+    provider: str,
+    error_summary: str,
+) -> int:
+    """Apply the BLOCKED policy: hours-scale, whole queue, run stops.
+
+    The job that tripped the breaker is deferred the same way regardless of
+    class: with its diagnostic, and without an `observed_rate_limit` stamp.
+    Parking a job is the breaker's own action, never a fresh 429 observation,
+    so it must not feed the counter that decided to park it — and that is now
+    a separate column, so withholding it costs no diagnostic.
+
+    `defer_queue` is bulk collateral and has never stamped the counter either.
+    """
+    _defer_bulk(
+        storage,
+        job,
+        retry_in=BLOCK_COOLDOWN,
+        error_class=result_error_class,
+        error_summary=error_summary,
+    )
+    return _defer_queue_with_evidence(
+        storage, job, retry_in=BLOCK_COOLDOWN, error_class=result_error_class
+    )
+
+
+def _probe_transcript_open(
+    providers: list[TranscriptProvider],
+    *,
+    probe_video_id: str,
+    languages: list[str],
+    sleep: Callable[[float], object],
+    jitter: Callable[[float, float], float],
+) -> bool:
+    """One cheap request through the primary provider to test the wall.
+
+    The primary is the cheaper and faster of the two (ADR-0002: ~2 requests vs
+    yt-dlp's ~4+). The probe walks the whole chain the same way the worker
+    does, so a fallback that answers does not mask a still-blocked primary,
+    but the chain returns the *first* blocking class it sees, and that is the
+    one that decides.
+
+    Returns True only when a transcript actually came back. A `NOT_FOUND`
+    or `UNKNOWN` outcome is not evidence the wall is gone, it is evidence
+    we do not yet know. The previous goal's looser `not in BLOCKING_ERRORS`
+    check would let a sustained ban hide behind a benign failure: the
+    request reaches YouTube, the wall is up, but `UNKNOWN` is reported,
+    and the worker resets its count. Strict-found is the only honest
+    signal. A single attempt, no retry, no extra pacing.
+    """
+    result = fetch_with_chain(
+        providers,
+        probe_video_id,
+        languages,
+        sleep=sleep,
+        jitter=jitter,
+    )
+    return result.status is TranscriptStatus.FOUND
+
+
+@dataclass
+class _RateLimitState:
+    """Per-run flag: have we already opened the breaker in this run?
+
+    The escalation *count* is read from the `jobs` table on entry (see
+    `recent_rate_limit_count`) — that is what survives a daemon tick. The
+    only thing kept in memory is the "already escalated" flag, because two
+    escalations within one run is a logic error, not a rate-limit signal.
+    """
+
+    escalated: bool = False
+
+
+def _load_probe_video_id(storage: Storage, *, queue: str) -> str | None:
+    """Read the rate-limit probe video id from `app_settings`.
+
+    Unset / empty / missing means no probe. The function does not catch
+    storage errors — the daemon's caller does, and a failure there is
+    surfaced as a log line (see `_safe_load_probe_video_id`). Two callers
+    (the daemon tick, the CLI worker subcommand) share this so the
+    read shape cannot drift.
+    """
+    settings = storage.get_settings("transcript.")
+    raw_probe = settings.get(RATE_LIMIT_PROBE_SETTING_KEY, "")
+    return raw_probe.strip() or None
+
+
+def _safe_load_probe_video_id(storage: Storage, *, queue: str) -> str | None:
+    """Daemon-friendly wrapper that logs settings-read failures distinctly.
+
+    A deliberately unset probe is silent (operator chose not to opt in). A
+    broken read is logged once per call, with enough context to tell the
+    two cases apart from `journald`. The probe is disabled either way
+    (operator's choice or storage error), so a failure is not fatal.
+    """
+    try:
+        return _load_probe_video_id(storage, queue=queue)
+    except psycopg.Error as exc:
+        print(
+            "worker event=rate_limit_probe_settings_read_failed "
+            f"queue={queue} error={type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return None
+
+
+def _handle_blocking_outcome(
+    storage: Storage,
+    job: Job,
+    *,
+    error_class: ErrorClass,
+    provider: str,
+    error_summary: str | None,
+    providers: list[TranscriptProvider],
+    languages: list[str],
+    sleep: Callable[[float], object],
+    jitter: Callable[[float, float], float],
+    rate_state: _RateLimitState,
+    report: WorkerReport,
+    probe_video_id: str | None,
+) -> bool:
+    """Apply the right policy for one BLOCKED / RATE_LIMITED outcome.
+
+    `BLOCKED` keeps the existing behaviour: hours-scale, whole queue, run stops.
+    `RATE_LIMITED` defers only this job for minutes and bumps a per-run counter.
+    When the counter crosses the escalation threshold, the worker does **one**
+    probe through the primary provider. A successful probe resets the counter
+    and lets the run continue; a failed probe opens the breaker the same way
+    a block does. A None `probe_video_id` skips the probe and escalates
+    straight to the BLOCKED policy.
+
+    The function takes the typed fields it needs rather than a `TranscriptResult`
+    so the same helper serves the metadata provider, which has a `MetadataResult`
+    with the same `error_class` / `error_summary` shape but no `segments`.
+
+    Returns False when the run must stop, True otherwise.
+    """
+    summary = _summary(provider, error_class, error_summary)
+
+    if error_class is ErrorClass.BLOCKED:
+        also_deferred = _open_blocking_circuit(
+            storage,
+            job,
+            error_class,
+            provider=provider,
+            error_summary=summary,
+        )
+        report.deferred += 1 + also_deferred
+        report.circuit_opened_on = error_class
+        return False
+
+    if error_class is ErrorClass.RATE_LIMITED:
+        # The count is read from `jobs` on entry. This is the fix for the
+        # 2026-07-20 daemon reachability bug: a per-run counter never sees
+        # the rows the previous tick left behind, so the threshold was
+        # mathematically unreachable when `DAEMON_JOBS_PER_QUEUE = 1`.
+        # Reading from the table means a tick that has processed one 429
+        # sees the one it just wrote, plus any earlier 429s still in the
+        # window. The job's own row has already been deferred by the time
+        # we get here — the count we read is "how many 429s came before
+        # this one in the window", and we add 1 to count this one.
+        #
+        # The 2026-07-20 follow-up fixed the self-amplification defect
+        # by reading only evidence-bearing defers (`error_summary IS NOT
+        # NULL`), so opening the breaker does not feed its own counter,
+        # and by scoping to `job.job_type` so the three queues escalate
+        # independently.
+        # "How many *other* jobs on this queue hit a 429 recently" — this job
+        # is excluded because the `+ 1` below is its own outcome. A job that
+        # was rate limited earlier in the window and is now being retried would
+        # otherwise be counted twice.
+        recent_before = storage.recent_rate_limit_count(
+            RATE_LIMIT_ESCALATION_WINDOW,
+            job_type=job.job_type,
+            exclude_job_id=job.id,
+        )
+        if recent_before + 1 < RATE_LIMIT_REPEATED_ESCALATION:
+            # Soft signal: this job pays the minutes; the rest of the queue
+            # keeps flowing. The repetition count is the visible artefact,
+            # so the next incident can read it from `jobs` directly.
+            _defer_with_evidence(
+                storage,
+                job,
+                retry_in=RATE_LIMIT_BACKOFF,
+                error_class=ErrorClass.RATE_LIMITED,
+                error_summary=summary,
+            )
+            report.deferred += 1
+            return True
+
+        if rate_state.escalated:
+            # We already escalated in this run. Subsequent 429s share the
+            # same breaker — same as BLOCKED. The per-job defer here is the
+            # breaker's own action on the current job, not a fresh 429, so
+            # `_defer_bulk` keeps it out of the counter while still recording
+            # the diagnostic.
+            also_deferred = _defer_queue_with_evidence(
+                storage, job, retry_in=BLOCK_COOLDOWN, error_class=ErrorClass.RATE_LIMITED
+            )
+            _defer_bulk(
+                storage,
+                job,
+                retry_in=BLOCK_COOLDOWN,
+                error_class=ErrorClass.RATE_LIMITED,
+                error_summary=summary,
+            )
+            report.deferred += 1 + also_deferred
+            report.circuit_opened_on = ErrorClass.RATE_LIMITED
+            return False
+
+        rate_state.escalated = True
+        if probe_video_id and providers:
+            wall_gone = _probe_transcript_open(
+                providers,
+                probe_video_id=probe_video_id,
+                languages=languages,
+                sleep=sleep,
+                jitter=jitter,
+            )
+        else:
+            wall_gone = False
+        if wall_gone:
+            # The wall is gone; keep the run moving. The this-job defer is
+            # still minutes-scale because that is the right cost for a real
+            # 429 — we just do not park the queue. The DB-backed count
+            # keeps this row visible on the next tick, so a sustained wall
+            # will re-escalate without a probe.
+            print(
+                "worker event=rate_limit_probe_succeeded "
+                f"job_id={job.id} queue={job.job_type}",
+                flush=True,
+            )
+            _defer_with_evidence(
+                storage,
+                job,
+                retry_in=RATE_LIMIT_BACKOFF,
+                error_class=ErrorClass.RATE_LIMITED,
+                error_summary=summary,
+            )
+            report.deferred += 1
+            return True
+
+        print(
+            "worker event=rate_limit_probe_failed "
+            f"job_id={job.id} queue={job.job_type}",
+            flush=True,
+        )
+        # Probe failed: the wall is real. The single failing job is
+        # parked as bulk collateral (the breaker's own action, not a
+        # real 429) so the counter does not see it.
+        also_deferred = _open_blocking_circuit(
+            storage,
+            job,
+            ErrorClass.RATE_LIMITED,
+            provider=provider,
+            error_summary=summary,
+        )
+        report.deferred += 1 + also_deferred
+        report.circuit_opened_on = ErrorClass.RATE_LIMITED
+        return False
+
+    # A different blocking class the caller has not introduced yet. Treat it
+    # the safe way: BLOCKED behaviour. This keeps the helper future-proof
+    # without a silent fall-through.
+    also_deferred = _open_blocking_circuit(
+        storage,
+        job,
+        error_class,
+        provider=provider,
+        error_summary=summary,
+    )
+    report.deferred += 1 + also_deferred
+    report.circuit_opened_on = error_class
+    return False
+
+
 def fetch_with_chain(
     providers: list[TranscriptProvider],
     video_youtube_id: str,
     languages: list[str],
     *,
-    sleep: Callable[[float], None],
+    sleep: Callable[[float], object],
     jitter: Callable[[float, float], float],
 ) -> TranscriptResult:
     """Try providers in order until one answers usefully.
@@ -161,9 +559,11 @@ def process_transcript_job(
     providers: list[TranscriptProvider],
     languages: list[str],
     *,
-    sleep: Callable[[float], None],
+    sleep: Callable[[float], object],
     jitter: Callable[[float, float], float],
     report: WorkerReport,
+    rate_state: _RateLimitState,
+    probe_video_id: str | None,
 ) -> bool:
     """Run one fetch job. Returns False when the run must stop."""
     identity = storage.video_identity(job.subject_id)
@@ -177,26 +577,23 @@ def process_transcript_job(
 
     if result.error_class in BLOCKING_ERRORS:
         # Not this job's fault, so it does not pay for it: defer without spending
-        # an attempt, and stop the run rather than marching the rest of the batch
-        # into the same wall.
-        storage.defer(
-            job.id,
-            retry_in=BLOCK_COOLDOWN,
-            error_class=result.error_class,
-            error_summary=f"{result.provider}: {result.error_summary or result.error_class.value}",
+        # an attempt. The breaker policy (BLOCKED vs RATE_LIMITED) lives in
+        # `_handle_blocking_outcome`, which the two worker sites share so a
+        # minutes-only defer cannot drift between them.
+        return _handle_blocking_outcome(
+            storage,
+            job,
+            error_class=result.error_class or ErrorClass.UNKNOWN,
+            provider=result.provider,
+            error_summary=result.error_summary,
+            providers=providers,
+            languages=languages,
+            sleep=sleep,
+            jitter=jitter,
+            rate_state=rate_state,
+            report=report,
+            probe_video_id=probe_video_id,
         )
-        # Stopping this run is not enough. The block belongs to the provider, not
-        # to this job, so every other claimable job has to move too — otherwise the
-        # next caller (a cron tick minutes from now) walks right back into it.
-        also_deferred = storage.defer_queue(
-            job_type=job.job_type,
-            retry_in=BLOCK_COOLDOWN,
-            error_class=result.error_class,
-            exclude_job_id=job.id,
-        )
-        report.deferred += 1 + also_deferred
-        report.circuit_opened_on = result.error_class
-        return False
 
     if result.status is TranscriptStatus.FOUND:
         # A provider that learned the duration teaches it to the video row, so the
@@ -257,6 +654,49 @@ class EnrichmentReport:
     output_tokens: int = 0
 
 
+def _classify_llm_failure(exc: Exception) -> tuple[ErrorClass, timedelta | None]:
+    """Map an LLM adapter's exception onto the shared taxonomy and a retry policy.
+
+    A provider's own exception type must not escape the adapter boundary, and it
+    must not escape *this function* either: an unhandled adapter error takes the
+    whole daemon down with it. That is not hypothetical — a Hermes exit 4 (the
+    provider returned non-JSON) crash-looped the worker nineteen times on
+    2026-07-20 because `HermesError` was simply absent from the except clause,
+    so systemd restarted, claimed the next job, and died again.
+
+    `retry_in=None` means terminal: do not spend more attempts on something that
+    will fail identically next time.
+    """
+    if isinstance(exc, HermesUsageError):
+        # Bad flags, a rejected reasoning effort, an oversized prompt — the call
+        # never reached the provider and the next attempt would be identical.
+        # Fail terminally so the operator sees it instead of watching the retry
+        # budget drain.
+        return ErrorClass.UNKNOWN, None
+    if isinstance(exc, HermesProviderError):
+        # Network, auth, capacity, or the provider's own timeout. Genuinely
+        # transient, so it keeps its retry budget.
+        return ErrorClass.NETWORK, RETRY_BACKOFF
+    if isinstance(exc, HermesError):
+        # Schema mismatch or an invalid response body. Sampling is not
+        # deterministic, so a retry can legitimately succeed where this one did
+        # not — but the class records that the *shape* was wrong, not the call.
+        return ErrorClass.PARSE_CHANGED, RETRY_BACKOFF
+    if isinstance(exc, CmdUsageError):
+        # Bad flags or an oversized prompt — the call never reached the
+        # provider. Fail terminally so the operator sees it.
+        return ErrorClass.UNKNOWN, None
+    if isinstance(exc, CmdProviderError):
+        # Network, auth, capacity, or the provider's own timeout. Genuinely
+        # transient, so it keeps its retry budget.
+        return ErrorClass.NETWORK, RETRY_BACKOFF
+    if isinstance(exc, CmdError):
+        # Schema mismatch or non-JSON response. Retryable via sampling.
+        return ErrorClass.PARSE_CHANGED, RETRY_BACKOFF
+    # Codex and validation failures keep the behaviour they have always had.
+    return ErrorClass.UNKNOWN, RETRY_BACKOFF
+
+
 def process_enrichment_job(
     storage: Storage,
     job: Job,
@@ -294,12 +734,13 @@ def process_enrichment_job(
     try:
         response = llm.structured_output(prompt, OUTPUT_SCHEMA)
         output = validate(dict(response.output), transcript_end_ms=transcript.segments[-1].end_ms)
-    except (CodexError, EnrichmentError) as exc:
+    except (CodexError, HermesError, CmdError, EnrichmentError) as exc:
+        error_class, retry_in = _classify_llm_failure(exc)
         storage.fail(
             job.id,
-            error_class=ErrorClass.UNKNOWN,
+            error_class=error_class,
             error_summary=str(exc)[:500],
-            retry_in=RETRY_BACKOFF,
+            retry_in=retry_in,
         )
         report.failed += 1
         return
@@ -385,17 +826,24 @@ def run_transcript_worker(
     languages: list[str],
     max_jobs: int,
     owner: str = "worker-1",
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Callable[[float], object] = time.sleep,
     jitter: Callable[[float, float], float] = random.uniform,
     commit: Callable[[], None] = lambda: None,
     on_job_start: Callable[[Job], None] = lambda _job: None,
+    probe_video_id: str | None = None,
 ) -> WorkerReport:
     """Claim up to `max_jobs` fetch jobs, paced, stopping on a block.
 
     Each job commits on its own so an interrupted run keeps what it already
     fetched — the batch is restartable, and re-running skips what landed.
+
+    `probe_video_id` is the single source of truth for the rate-limit probe:
+    when set, a third (or later) `RATE_LIMITED` in this run triggers one
+    cheap request through the primary provider before opening the breaker.
+    None disables the probe and escalates straight to the BLOCKED policy.
     """
     report = WorkerReport()
+    rate_state = _RateLimitState()
 
     for index in range(max_jobs):
         job = storage.claim(job_type="fetch_transcript", owner=owner)
@@ -416,7 +864,15 @@ def run_transcript_worker(
             sleep(_sleep_seconds(jitter))
 
         keep_going = process_transcript_job(
-            storage, job, providers, languages, sleep=sleep, jitter=jitter, report=report
+            storage,
+            job,
+            providers,
+            languages,
+            sleep=sleep,
+            jitter=jitter,
+            report=report,
+            rate_state=rate_state,
+            probe_video_id=probe_video_id,
         )
         _job_log(
             "job_finished",
@@ -438,6 +894,7 @@ def process_metadata_job(
     provider: MetadataProvider,
     *,
     report: WorkerReport,
+    rate_state: _RateLimitState,
 ) -> bool:
     """Fetch one video's title and publisher. Returns False when the run must stop.
 
@@ -445,7 +902,9 @@ def process_metadata_job(
     success or failure here never moves `VideoState`; it only fills the publisher
     columns. The block handling mirrors the transcript worker because it shares an
     origin surface: a refusal parks the whole queue rather than the next caller
-    walking back into it.
+    walking back into it. The transcript-style split (BLOCKED vs RATE_LIMITED)
+    still applies, but there is no probe here — the metadata provider is a
+    different network surface and a probe is not justified for it.
     """
     identity = storage.video_identity(job.subject_id)
     if identity is None:
@@ -457,21 +916,20 @@ def process_metadata_job(
     result = provider.fetch(youtube_id)
 
     if result.error_class in BLOCKING_ERRORS:
-        storage.defer(
-            job.id,
-            retry_in=BLOCK_COOLDOWN,
-            error_class=result.error_class,
-            error_summary=f"{result.provider}: {result.error_summary or result.error_class.value}",
+        return _handle_blocking_outcome(
+            storage,
+            job,
+            error_class=result.error_class or ErrorClass.UNKNOWN,
+            provider=result.provider,
+            error_summary=result.error_summary,
+            providers=[],
+            languages=[],
+            sleep=lambda _seconds: None,
+            jitter=lambda _low, _high: 0.0,
+            rate_state=rate_state,
+            report=report,
+            probe_video_id=None,
         )
-        also_deferred = storage.defer_queue(
-            job_type=job.job_type,
-            retry_in=BLOCK_COOLDOWN,
-            error_class=result.error_class,
-            exclude_job_id=job.id,
-        )
-        report.deferred += 1 + also_deferred
-        report.circuit_opened_on = result.error_class
-        return False
 
     if result.status is TranscriptStatus.FOUND:
         assert result.metadata is not None
@@ -509,13 +967,14 @@ def run_metadata_worker(
     *,
     max_jobs: int,
     owner: str = "worker-1",
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Callable[[float], object] = time.sleep,
     jitter: Callable[[float, float], float] = random.uniform,
     commit: Callable[[], None] = lambda: None,
     on_job_start: Callable[[Job], None] = lambda _job: None,
 ) -> WorkerReport:
     """Claim up to `max_jobs` metadata jobs, paced, stopping on a block."""
     report = WorkerReport()
+    rate_state = _RateLimitState()
 
     for index in range(max_jobs):
         job = storage.claim(job_type=FETCH_METADATA, owner=owner)
@@ -534,7 +993,9 @@ def run_metadata_worker(
         if index > 0:
             sleep(_sleep_seconds(jitter))
 
-        keep_going = process_metadata_job(storage, job, provider, report=report)
+        keep_going = process_metadata_job(
+            storage, job, provider, report=report, rate_state=rate_state
+        )
         _job_log(
             "job_finished",
             job,
@@ -555,6 +1016,7 @@ def process_source_sync_job(
     provider: DiscoveryProvider,
     *,
     report: WorkerReport,
+    rate_state: _RateLimitState,
 ) -> bool:
     """Discover one playlist and enqueue only videos new to the library."""
     playlist_ref = storage.playlist_ref(job.subject_id)
@@ -572,21 +1034,25 @@ def process_source_sync_job(
         )
     except DiscoveryError as error:
         if error.error_class in BLOCKING_ERRORS:
-            storage.defer(
-                job.id,
-                retry_in=BLOCK_COOLDOWN,
+            # No probe on this path: the discovery provider is a different
+            # network surface (playlist enumeration) and a probe is not
+            # justified for it. The BLOCKED / RATE_LIMITED split still
+            # applies, so a soft 429 here no longer parks the queue for
+            # six hours.
+            return _handle_blocking_outcome(
+                storage,
+                job,
                 error_class=error.error_class,
+                provider=provider.name,
                 error_summary=str(error),
+                providers=[],
+                languages=[],
+                sleep=lambda _seconds: None,
+                jitter=lambda _low, _high: 0.0,
+                rate_state=rate_state,
+                report=report,
+                probe_video_id=None,
             )
-            also_deferred = storage.defer_queue(
-                job_type=job.job_type,
-                retry_in=BLOCK_COOLDOWN,
-                error_class=error.error_class,
-                exclude_job_id=job.id,
-            )
-            report.deferred += 1 + also_deferred
-            report.circuit_opened_on = error.error_class
-            return False
 
         retryable = error.error_class in {ErrorClass.NETWORK, ErrorClass.UNKNOWN}
         state = storage.fail(
@@ -617,6 +1083,7 @@ def run_source_sync_worker(
     on_job_start: Callable[[Job], None] = lambda _job: None,
 ) -> WorkerReport:
     report = WorkerReport()
+    rate_state = _RateLimitState()
     for _ in range(max_jobs):
         job = storage.claim(job_type=SYNC_SOURCE, owner=owner)
         if job is None:
@@ -630,7 +1097,9 @@ def run_source_sync_worker(
             provider=provider.name,
         )
         on_job_start(job)
-        keep_going = process_source_sync_job(storage, job, provider, report=report)
+        keep_going = process_source_sync_job(
+            storage, job, provider, report=report, rate_state=rate_state
+        )
         _job_log(
             "job_finished",
             job,
@@ -752,6 +1221,11 @@ def run_daemon(
                 stopped_between_jobs = True
                 break
 
+            # Read once per tick so an operator can change the setting without
+            # restarting the daemon. A deliberately unset probe is silent; a
+            # broken settings read is logged and falls through to "no probe".
+            probe_video_id = _safe_load_probe_video_id(storage, queue="transcript")
+
             if queue == "sync_source":
                 assert discovery_provider is not None
                 report = run_source_sync_worker(
@@ -773,6 +1247,7 @@ def run_daemon(
                     jitter=jitter,
                     commit=storage.commit,
                     on_job_start=lambda _job: heartbeat(queue=queue, note="running"),
+                    probe_video_id=probe_video_id,
                 )
             elif queue == "metadata":
                 report = run_metadata_worker(

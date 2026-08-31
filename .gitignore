@@ -26,9 +26,17 @@ research/results/
 HANDOFF.md
 AGENTS.md
 CLAUDE.md
+MEMORY.md
 .claude/
 .cursor/
 .aider*
 
 # Local scratch database dumps
 *.dump
+
+# Shared project bug ledger; keep incident notes local and available to all
+# collaborators without committing machine-specific operational history.
+/bugs.md
+
+# Command Code local assistant data
+/.commandcode/

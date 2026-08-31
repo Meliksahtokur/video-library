@@ -12,6 +12,8 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+import requests
+
 from video_library.adapters.errors import classify
 from video_library.models import (
     ErrorClass,
@@ -23,6 +25,14 @@ from video_library.models import (
 PROVIDER = "youtube_transcript_api"
 _HTTP_STATUS = re.compile(r"(?<!\d)([45]\d\d)(?!\d)")
 
+# A stalled HTTPS socket to Google held the only queue slot for over seven
+# minutes on 2026-07-20, because a bare `requests.Session` has no default
+# timeout — `timeout` is a per-call argument to `Session.request()`. The
+# connect window is generous; the read window is well under the 15-minute
+# job lease so a real stall does not eat a slot. Deliberate starting value;
+# observable via worker logs and revisitable on the next incident.
+TRANSCRIPT_HTTP_TIMEOUT_SECONDS: tuple[float, float] = (5.0, 30.0)
+
 
 def request_diagnostic(error: Exception) -> str:
     """Keep the exception type and HTTP status without persisting upstream noise."""
@@ -31,16 +41,34 @@ def request_diagnostic(error: Exception) -> str:
     return f"{type(error).__name__}{suffix}"
 
 
-def build_api() -> Any:
+class _TimeoutSession(requests.Session):
+    """`requests.Session` that defaults to a bounded connect/read timeout.
+
+    `setdefault` lets an explicit per-call timeout (e.g. a one-shot probe) still
+    win, while a long-lived batch session picks up the default automatically.
+    The default is injected only into the kwargs; we never re-route the call,
+    so the underlying connection pool and cookie jar survive.
+    """
+
+    def request(self, *args: Any, **kwargs: Any) -> requests.Response:  # type: ignore[override]
+        kwargs.setdefault("timeout", TRANSCRIPT_HTTP_TIMEOUT_SECONDS)
+        return super().request(*args, **kwargs)
+
+
+def build_api(http_session: requests.Session | None = None) -> Any:
     """Create one long-lived API object per batch.
 
     A fresh instance per video means a fresh `requests.Session`, which throws away
     guest-session continuity and makes us look like a brand new anonymous client
     on every single request — the surest way to be treated like one.
+
+    The injected session carries a default timeout (`_TimeoutSession`); tests
+    may pass a bare `requests.Session()` to disable it, but production callers
+    must not.
     """
     from youtube_transcript_api import YouTubeTranscriptApi
 
-    return YouTubeTranscriptApi()
+    return YouTubeTranscriptApi(http_client=http_session or _TimeoutSession())
 
 
 def provider_version() -> str | None:

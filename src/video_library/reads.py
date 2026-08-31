@@ -19,6 +19,8 @@ from video_library.adapters.registry import AGENT_SPECS, DEFAULT_AGENT, discover
 from video_library.models import JobState
 from video_library.storage import ADMIN_JOB_TYPES, Storage
 
+_LLM_TIMEOUT_DEFAULT = 300
+
 # Content facets live in the LLM artifact; publisher is the deterministic layer on
 # the videos row (taxonomy.md §0). Both are filterable, so both are FACETS, but they
 # read from different places.
@@ -71,6 +73,7 @@ def agent_settings(conn: psycopg.Connection[Any]) -> dict[str, Any]:
         "reasoning_effort": settings.get(
             "llm.reasoning_effort", selected_spec.default_reasoning_effort
         ),
+        "timeout": settings.get("llm.timeout", str(_LLM_TIMEOUT_DEFAULT)),
     }
     active_keys = ("llm.active.agent", "llm.active.model", "llm.active.reasoning_effort")
     active = (
@@ -78,6 +81,7 @@ def agent_settings(conn: psycopg.Connection[Any]) -> dict[str, Any]:
             "agent": settings[active_keys[0]],
             "model": settings[active_keys[1]],
             "reasoning_effort": settings[active_keys[2]],
+            "timeout": settings.get("llm.active.timeout", settings.get("llm.timeout", str(_LLM_TIMEOUT_DEFAULT))),
         }
         if all(key in settings for key in active_keys)
         else None
