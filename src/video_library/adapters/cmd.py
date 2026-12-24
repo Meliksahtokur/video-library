@@ -13,7 +13,7 @@ writes prose instead of JSON is a hard failure (``CmdSchemaMismatchError``).
 Sandbox:
 - ``--max-turns 1`` limits the model to one response, preventing multi-turn
   tool loops.
-- ``--no-session`` prevents persistent state between invocations.
+- each ``-p`` call is a new recorded session.
 - No file I/O — prompt and schema are inlined, so the model has no tool access.
 """
 
@@ -189,7 +189,6 @@ class CmdLlmProvider:
         command = [
             str(self._executable),
             "-p",
-            "--no-session",
             "--output-format", "text",
             "--max-turns", "1",
             "-m", self.model,

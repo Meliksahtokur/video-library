@@ -83,7 +83,7 @@ def test_subprocess_includes_all_explicit_flags() -> None:
     command = call["command"]
     assert command[0] == "/usr/bin/cmd"
     assert "-p" in command
-    assert "--no-session" in command
+    assert "--no-session" not in command
     assert "--output-format" in command
     assert command[command.index("--output-format") + 1] == "text"
     assert "--max-turns" in command
