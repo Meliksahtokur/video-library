@@ -13,7 +13,7 @@ adapter pins the blast radius as small as the tool allows:
 - `mcp_servers={}` — no external tools reachable from the call;
 - `--sandbox read-only` — model-generated commands cannot write;
 - an empty working directory — nothing of ours is sitting next to it;
-- `--ephemeral` — no session state carried between videos.
+- each call is a new `codex exec` session (recorded); no state carries between videos.
 
 A plain API call would be the better fit for this job and would remove the shell
 entirely. This adapter exists because it is what we have; it is not the argument
@@ -108,7 +108,6 @@ class CodexLlmProvider:
             command = [
                 str(self._executable), "exec",
                 "--skip-git-repo-check",
-                "--ephemeral",
                 "--json",
                 "--sandbox", "read-only",
                 "-c", "mcp_servers={}",
